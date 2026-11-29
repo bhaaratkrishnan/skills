@@ -53,13 +53,6 @@ Who is calling is part of the environment, not an argument.
 8. **A use case that acts on behalf of someone reads `yield* CurrentActor`, so a host that forgets to provide it fails to compile.** An org-scoped use case whose requirements lack `CurrentActor` is a review failure.
 9. **A use case run by the system (a cron job, a migration) takes no `CurrentActor`;** its requirements show that it runs unauthenticated.
 
-## Evolution
+## Changing a shipped contract
 
-The contract changes under one principle: **evolution is scoped to who compiles with you.** The host generates the client-facing contract — the OpenAPI document, the typed client — from the package's schemas and services; that generated artifact is what co-compiling callers build against.
-
-10. **A caller that builds in this repo against the generated contract is migrated by the type checker:** inputs, outputs and method names may change freely, and the compile is the migration.
-11. **A change that keeps the shape but changes a field's meaning is reviewed like a new use case.** The compile migrates shape, not meaning; such a change compiles green.
-12. **A surface that deploys separately from the package changes additively, even if it co-compiles.** Type-checking at build time does not order a deploy.
-13. **A caller that does not build with you (a mobile app, a third party, a public API) gets an additive-only surface:** new optional fields, new methods, new codes — never edits to what such a caller already reads.
-14. **Error codes stay stable regardless of who compiles with you.** They outlive compiled code, living in logs, dashboards and support scripts.
-15. **Something an additive-only surface has outgrown is retired, never deleted outright:** marked deprecated and kept working, its removal announced, and removed only after observed usage reaches zero. Removal without that lifecycle is a breaking edit by another name.
+Inputs, outputs, method names and error codes that callers already use change under `contracts.md`.

@@ -33,7 +33,7 @@ Errors split by who can act on them:
 4. **`message` is one developer-facing English sentence built from the fields.** It appears in logs and traces and is the default text in a response; a client picks what to show its users from `code`.
 5. **One class per distinct failure, so each code maps to one response and a method's error union lists every failure by name.** A generic error class with a `code` string erases that union.
 6. **Authorization failures are the deliberate exception to #5: one `Unauthorized` and one `Forbidden({ action })` for the whole package, in `src/errors/auth.errors.ts`.**
-   - `Unauthorized` (no actor) is raised by the Auth seam before any use case runs, so it is in no use case's inferred union (`schemas.md` #6).
+   - `Unauthorized` (no actor) belongs to the Auth seam (`schemas.md` #6).
    - `Forbidden` (an actor without authority) is raised by use cases and appears in their unions, like any domain error.
    - A client responds to every refusal the same way, and splitting `Forbidden` by reason (not a member, wrong role, wrong org) would tell an attacker which check failed. `action` names the use case for logs; it never says why.
 
@@ -55,7 +55,9 @@ Errors split by who can act on them:
    ```
 
 7. **Services fail with `return yield* new SeatLimitReached({ seats })`; nothing in the package throws.**
-8. **`DatabaseError` stays typed in repos and queries, and every service method ends with `Effect.catchTag("DatabaseError", Effect.die)`,** so a service can still react to one (a unique violation it turns into `EmailAlreadyInvited`) and only domain errors reach the host.
+8. **`DatabaseError` stays typed in repos and queries, and every service method ends with `Effect.catchTag("DatabaseError", Effect.die)`.**
+   - Until that catch, a service can still react to one (a unique violation it turns into `EmailAlreadyInvited`); after it, only domain errors reach the host.
+   - A method that misses the catch shows `DatabaseError` in its inferred union, and the host's handler, typed to `DomainError` (#10), fails to compile.
 9. **The package exports every domain error and their union, kept in `src/errors/index.ts`, including the package-level `Unauthorized` and `Forbidden`:**
 
    ```ts
@@ -78,6 +80,6 @@ Errors split by who can act on them:
     });
     ```
 
-    The getters are left out of JSON, so the body adds `message` explicitly.
+    The getters are left out of JSON, so the body adds `message` explicitly. Typing the handler to `DomainError` is what turns a missed `DatabaseError` catch (#8) into a compile error.
 11. **Where a framework requires per-route error documentation (OpenAPI), it is derived from the method's inferred error union, never written by hand.** A route may document a tag the union contains, and nothing else.
 12. **Defects are caught once by the host's runtime wrapper, logged with their cause, and answered with a generic server error.**
