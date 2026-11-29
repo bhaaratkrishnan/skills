@@ -5,20 +5,21 @@ description: Code standards for self-contained TypeScript API packages built on 
 
 # API code standards
 
-The API package holds every use case and stays independent of any HTTP framework; hosts call its services. Each topic below is a standalone reference. Read the topic for every layer the change touches, then apply **every** rule in it. Done means each new or changed function has been checked against the topic's rules, not just the ones that looked relevant.
+The API package holds every use case and stays independent of any HTTP framework; hosts call its services. Each topic below is a standalone reference. Read the topic for every layer the change touches. Done means lint and typecheck pass, and every new or changed function has been checked against every rule of those topics that the linter does not enforce (`package.md`, *Enforced by tooling*), not just the ones that looked relevant.
 
 Every rule opens with a **bold one-line statement**; the text after it is the reasoning. Reading the bold lines of a topic is its checklist — read the reasoning when a rule's application is unclear.
 
-Rules are numbered continuously within each topic. When reviewing, cite violations by topic and rule number (`services #7`) so the fix is traceable to the standard.
+Each rule lives in one topic; other topics point to it. Rules are numbered continuously within each topic. When reviewing, cite violations by topic and rule number (`services #7`) so the fix is traceable to the standard.
 
 | Topic | Read when the change touches |
 |---|---|
-| [`package.md`](package.md) | The package boundary, its exports, layer composition, config, external adapters, hosts or tests |
+| [`package.md`](package.md) | The package boundary, its exports, layer composition, config, external adapters, hosts, tests or lint config |
 | [`services.md`](services.md) | A use case: orchestration, transactions, authorization, side effects |
 | [`bff.md`](bff.md) | A screen-shaped read per audience (BFF): composition, audience scoping, or a multi-step write that seems to belong to a screen |
 | [`errors.md`](errors.md) | Domain errors, error codes, `DatabaseError` handling, or mapping errors at a host |
-| [`schemas.md`](schemas.md) | Use case inputs and outputs, the request context (`CurrentActor`), or changing a shipped contract |
-| [`data-access.md`](data-access.md) | Database reads or writes: repos, queries, method naming, pagination, or where a new one belongs |
+| [`schemas.md`](schemas.md) | Use case inputs and outputs, or the request context (`CurrentActor`) |
+| [`contracts.md`](contracts.md) | Changing a shipped input, output, method name or error code |
+| [`data-access.md`](data-access.md) | Database reads or writes: repos, queries, counts, method naming, pagination, or where a new one belongs |
 | [`database.md`](database.md) | Running statements (`runQuery`, `runTransaction`), transactions, `DatabaseError`, or repo and query layer wiring |
 
 ## Versions
