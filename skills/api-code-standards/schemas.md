@@ -51,7 +51,7 @@ Who is calling is part of the environment, not an argument.
    - A role is a property of a membership, not of a user, so no fixed actor shape can state it. Decisions read current data, never cached claims.
    - A present `globalRole` is one of a vocabulary the package defines (exported constants or a union type). The Auth layer maps the host's credential into it, and a value the package does not recognize is a failed resolution, never an unrecognized pass.
 8. **A use case that acts on behalf of someone reads `yield* CurrentActor`, so a host that forgets to provide it fails to compile.** An org-scoped use case whose requirements lack `CurrentActor` is a review failure.
-9. **A use case run by the system (a cron job, a migration) takes no `CurrentActor`;** its requirements show that it runs unauthenticated.
+9. **A use case run by the system (a cron job, a migration) takes no `CurrentActor`;** its requirements show that it runs unauthenticated, so it is a job and lives where `services.md` #14 puts it.
 
 ## Changing a shipped contract
 

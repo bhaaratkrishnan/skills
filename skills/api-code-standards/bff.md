@@ -4,7 +4,7 @@ A domain route returns records; a screen needs composed data in a shape that dif
 
 ## Rules
 
-1. **A screen read lives in `src/services/bff/<audience>.service.ts` — one service per audience, one method per screen (`getDashboard`, `getStudentOverview`).** The file is named for the audience, the method for the screen; screens never appear in domain services, and screen names never name a query file.
+1. **A screen read lives in `src/services/bff/<audience>/` — one service per audience in `index.ts`, one file per screen method (`get-dashboard.ts`, `get-student-overview.ts`).** The folder is named for the audience, the method for the screen; screens never appear in domain services, and screen names never name a query file.
 2. **Every rule in `services.md` applies unchanged, and so do the tests in `package.md`:** the actor from context, typed domain errors, `Effect.fn` spans, mocked-repo tests, and one test per error tag — so every screen has a test where the wrong audience gets `Forbidden`.
 3. **A screen service is read-only: it depends on read methods only — query methods and repo `find*`, `count*` and `exists*` methods.** No writes, no transactions, no side effects.
 4. **Authorization is the audience assertion, checked in the screen service:** the actor's `globalRole` for platform staff, a fresh membership read for org-scoped audiences. The screen service is the authority (`services.md` #5); a host guard is fast-fail only.
