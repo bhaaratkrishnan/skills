@@ -17,7 +17,7 @@ Each rule lives in one topic; other topics point to it. Rules are numbered conti
 | [`services.md`](services.md) | A use case, step, rule or job: file layout, orchestration, transactions, authorization, side effects |
 | [`bff.md`](bff.md) | A screen-shaped read per audience (BFF): composition, audience scoping, or a multi-step write that seems to belong to a screen |
 | [`errors.md`](errors.md) | Domain errors, error codes, `DatabaseError` handling, or mapping errors at a host |
-| [`schemas.md`](schemas.md) | Use case inputs and outputs, or the request context (`CurrentActor`) |
+| [`schemas.md`](schemas.md) | Use case inputs and outputs, or the request context (`CurrentActor`, the `Auth` seam, `provideRequestContext`) |
 | [`contracts.md`](contracts.md) | Changing a shipped input, output, method name or error code |
 | [`data-access.md`](data-access.md) | Database reads or writes: repos, queries, counts, method naming, pagination, or where a new one belongs |
 | [`database.md`](database.md) | Running statements (`runQuery`, `runTransaction`), transactions, `DatabaseError`, or repo and query layer wiring |

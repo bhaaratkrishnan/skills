@@ -26,6 +26,7 @@ A service is the only layer a host calls. Each method is one **use case**, named
 4. **Side effects outside the database (mail, storage, queues) run after the commit and are tolerable: when one fails, log the cause and return the committed result.**
    - Running after the commit means a rollback never leaves a sent email behind.
    - Tolerable means the caller can recover (resend, regenerate), so a failed effect is never a 500 after the write succeeded.
+   - The catch takes failures and defects, never interruption: `Effect.catchCauseIf` with `!Cause.hasInterruptsOnly(cause)`. A plain `catchCause` turns an interruption raised inside the effect into success.
    - An effect that must not be lost needs an outbox committed with the data; the package has none yet, so stop and raise it rather than building one inline.
 5. **The service is the only authority for authorization: it reads membership and role fresh, from the actor's identity and the input's scope, at the moment of the decision.**
    - Never from cached claims, and never only from a host guard.
@@ -94,7 +95,10 @@ export const makeInviteUser = Effect.gen(function* () {
 
       // Tolerable (#4): the invitation is committed; a failed send is logged, not returned.
       yield* mailer.sendInvitation(invitation).pipe(
-        Effect.catchCause((cause) => Effect.logError("Failed to send invitation email", cause)),
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause), // interruption propagates; failures and defects are logged
+          (cause) => Effect.logError("Failed to send invitation email", cause),
+        ),
       );
       return invitation;
     },

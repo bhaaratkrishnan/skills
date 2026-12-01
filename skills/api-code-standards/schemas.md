@@ -24,27 +24,66 @@ The package owns the contract of every use case, so a host reuses it instead of 
 
 Who is calling is part of the environment, not an argument.
 
-5. **The host provides a credential — an opaque string, such as a session token or a JWT — and the package sees only that string, never a cookie, header or request object.** The credential is a context service with no implementation in the package:
+5. **The host hands the package a credential — an opaque string, such as a session token or a JWT — and the package sees only that string, never a cookie, header or request object.** Taking the string out of its transport (stripping `Bearer `, reading a cookie) is the host's job. What the package resolves it to is the `CurrentActor`:
 
    ```ts
-   // src/context/credential.ts
-   export class Credential extends Context.Service<Credential, string>()(
-     "@app/context/Credential",
-   ) {}
+   // src/context/current-actor.ts
+   export const GlobalRoles = ["platform_admin", "support"] as const;
+   export type GlobalRole = (typeof GlobalRoles)[number];
+   export const isGlobalRole = (value: string): value is GlobalRole => (GlobalRoles as readonly string[]).includes(value);
+
+   export type Actor = { readonly userId: string; readonly globalRole?: GlobalRole };
+   export class CurrentActor extends Context.Service<CurrentActor, Actor>()("@app/context/CurrentActor") {}
    ```
 
-6. **Identity is resolved in the package behind one Auth seam, and every failed resolution is the same `Unauthorized` before the use case runs.**
-   - The Auth service maps the credential to a `CurrentActor`, with one layer per credential format: a session-table lookup, or a JWT parse plus a liveness read (a signed token proves who issued it, not that the account is still live). A new credential format is a new layer, nothing else.
-   - An unknown, expired or locked credential fails **silently and uniformly**: no distinction between causes, never a crash, and never a use case running without an actor. This travels with the package, so every host inherits it.
+6. **Identity is resolved in the package behind one `Auth` service, and every failed resolution is the same `Unauthorized` before the use case runs.**
+   - `Auth` is built once in `ApiLayer` (`package.md` #4) and exposes `resolve(credential) → Actor`; only the actor is per request. `provideRequestContext(credential)` resolves it and provides `CurrentActor` to the use case.
+   - One layer per credential format: a session-table lookup (below), or a JWT parse plus a liveness read (a signed token proves who issued it, not that the account is still live). A new credential format is a new layer, nothing else.
+   - An empty, unknown, expired or locked credential fails **silently and uniformly**: no distinction between causes, never a use case running without an actor. A database failure is not a credential failure; it is a defect, as everywhere (`errors.md` #8).
    - `Unauthorized` is package-level, in no use case's inferred union; the host maps it through the same generic handler as every other tag (`errors.md` #6, #10).
    - The Auth layers have their own tests (credential → actor, each failure cause → `Unauthorized`), so use case tests can provide `CurrentActor` directly (`package.md` #7).
 
    ```ts
-   // src/context/current-actor.ts
-   export class CurrentActor extends Context.Service<
-     CurrentActor,
-     { readonly userId: string; readonly globalRole?: string }
-   >()("@app/context/CurrentActor") {}
+   // src/context/auth.ts
+   export class Auth extends Context.Service<Auth, {
+     readonly resolve: (credential: string) => Effect.Effect<Actor, Unauthorized>;
+   }>()("@app/context/Auth") {
+     static readonly sessionLayer = Layer.effect(
+       Auth,
+       Effect.gen(function* () {
+         const sessionRepo = yield* SessionRepo;
+         const userRepo = yield* UserRepo;
+
+         return {
+           resolve: Effect.fn("Auth.resolve")(
+             function* (credential: string) {
+               if (credential === "") return yield* new Unauthorized();
+
+               const session = yield* sessionRepo.findSessionByToken(credential);
+               const now = yield* Clock.currentTimeMillis;
+               if (!session || session.expiresAt.getTime() <= now) return yield* new Unauthorized();
+
+               const user = yield* userRepo.findUserById(session.userId);
+               if (!user || user.lockedAt) return yield* new Unauthorized();
+
+               if (user.globalRole === null) return { userId: user.id };
+               if (!isGlobalRole(user.globalRole)) return yield* new Unauthorized(); // #7: unknown role fails
+               return { userId: user.id, globalRole: user.globalRole };
+             },
+             Effect.catchTag("DatabaseError", Effect.die),
+           ),
+         };
+       }),
+     );
+   }
+
+   // src/context/request-context.ts — exported; the one thing a host calls with the credential
+   export const provideRequestContext =
+     (credential: string) =>
+     <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unauthorized, Exclude<R, CurrentActor> | Auth> =>
+       Auth.use((auth) => auth.resolve(credential)).pipe(
+         Effect.flatMap((actor) => Effect.provideService(self, CurrentActor, actor)),
+       );
    ```
 
 7. **The actor carries identity only; the organization a use case acts on is part of its input, and the actor's authority over it is read fresh by the service** (`services.md` #5).

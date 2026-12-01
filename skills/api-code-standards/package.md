@@ -24,19 +24,19 @@ Beside them sit `errors/` (domain errors), `schemas/` (input and output contract
 
 ## Composition
 
-4. **Every service class carries `static readonly layer`; the package exports `ApiLayer` with every use case service and `JobsLayer` with every `<Domain>Jobs` service (`services.md` #14), both built on one infrastructure layer — and neither provides Auth, which is provided per request.** A host provides the layer for what it runs:
+4. **Every service class carries `static readonly layer`; the package exports `ApiLayer` with every use case service and `JobsLayer` with every `<Domain>Jobs` service (`services.md` #14), both built on one infrastructure layer.** A host provides the layer for what it runs:
 
    ```ts
    // src/index.ts
    const InfraLayer = Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer).pipe(Layer.provide(Database.layer));
 
-   export const ApiLayer = Layer.mergeAll(UserService.layer, InvitationService.layer).pipe(Layer.provide(InfraLayer));
+   export const ApiLayer = Layer.mergeAll(Auth.sessionLayer, UserService.layer, InvitationService.layer).pipe(Layer.provide(InfraLayer));
    export const JobsLayer = Layer.mergeAll(InvitationJobs.layer).pipe(Layer.provide(InfraLayer));
    ```
 
    A process that runs both provides `Layer.mergeAll(ApiLayer, JobsLayer)`; the shared `InfraLayer` reference is built once, so it still uses one pool.
 
-   Auth resolves `CurrentActor` from the per-request `Credential`, so it is provided by `provideRequestContext` (see below); merging it into `ApiLayer` would resolve one actor at startup, with no credential, for every request.
+   `ApiLayer` includes `Auth` (`schemas.md` #6), built once on the same pool; what is per request is the `CurrentActor` it resolves, provided by `provideRequestContext`. `JobsLayer` has no `Auth`: a job runs without an actor.
 
 5. **Configuration is read through Effect `Config` inside the layer that needs it; code reads `process.env` nowhere.** `Database.layer` reads the connection string, `Mailer.layer` its credentials, and a host supplies config through a `ConfigProvider` when it needs to.
 6. **Each external system (mail, object storage, payment, queue) is its own service with a real layer and, where tests need it, a `layerTest`; services call the adapter, never the vendor SDK.** An adapter's contract states what happens when its system is down — retry, a domain error, or a defect — so the service's tolerable handling (`services.md` #4) rests on a decision, never an accident.
@@ -55,7 +55,7 @@ app.post("/invitations", async (c) => {
 
   const exit = await runtime.runPromiseExit(
     InvitationService.use((s) => s.inviteUser(decoded.value)).pipe(
-      provideRequestContext(c.req.header("authorization") ?? ""),
+      provideRequestContext(c.req.header("authorization")?.replace(/^Bearer /, "") ?? ""),
     ),
   );
   return toResponse(c, exit); // domain error → its status, code and message; defect → 500
@@ -65,7 +65,7 @@ app.post("/invitations", async (c) => {
 declare const toResponse: <A>(c: Context, exit: Exit.Exit<A, DomainError>) => Response;
 ```
 
-`provideRequestContext` is exported by the package: it provides the credential service and resolves `CurrentActor` through the Auth layer, so a host hands over one string and nothing else.
+`provideRequestContext` is exported by the package (`schemas.md` #6): the host hands over one string, and an empty or bad one becomes `Unauthorized` before the use case runs.
 
 ```ts
 // Worker or script host: same package, no HTTP, built from JobsLayer
