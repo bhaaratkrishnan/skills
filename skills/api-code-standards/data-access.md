@@ -27,7 +27,7 @@ Done when the function sits in the file this procedure names.
 | Users with their membership `role` column | `user.repo.ts` | `user.query.ts` | Returns a projection, not the row (#3) |
 | Members of an org, each with user email | `organization.query.ts` | `organization-member.query.ts` | One row per membership, not per org (#3) |
 | An org's member count per role | `organization-member.repo.ts` | `organization-member.query.ts` | A grouped aggregate, not a count of rows (#3) |
-| Admin dashboard totals in one method | `dashboard.query.ts` | `bff/admin.service.ts` calling repo and query methods | Screens never name a query file (#4) |
+| Admin dashboard totals in one method | `dashboard.query.ts` | `services/bff/admin/` calling repo and query methods | Screens never name a query file (#4) |
 | Insert a user and its first membership | `user.repo.ts` writing both tables | A service calling both repos in one transaction | Each write goes in its own table's repo (#1) |
 
 ## Repos — `src/repos/<table>.repo.ts`

@@ -19,20 +19,22 @@ Beside them sit `errors/` (domain errors), `schemas/` (input and output contract
 ## Boundary
 
 1. **The package imports no HTTP or RPC framework, and nothing in it knows about headers, cookies or request objects.** The one piece of HTTP it carries is the `status` on each domain error (see `errors.md`).
-2. **The public surface is the services, the composed `ApiLayer`, the domain errors, the schemas and the context services, plus the row and result types services return.** A type may cross the boundary; an implementation may not. Repos, queries and `Database` stay internal, so every caller goes through a use case.
+2. **The public surface is the services, the composed `ApiLayer` and `JobsLayer`, the domain errors, the schemas and the context services, plus the row and result types services return.** A type may cross the boundary; an implementation may not. Repos, queries, steps, rules and `Database` stay internal, so every caller goes through a use case or a job.
 3. **The package entry exports exactly that surface; the `exports` map in `package.json` lists no internal folder.**
 
 ## Composition
 
-4. **Every service class carries `static readonly layer`, and the package exports one `ApiLayer` that provides every service on one pool — except Auth, which is provided per request.** A host provides one layer and gets every use case:
+4. **Every service class carries `static readonly layer`; the package exports `ApiLayer` with every use case service and `JobsLayer` with every `<Domain>Jobs` service (`services.md` #14), both built on one infrastructure layer — and neither provides Auth, which is provided per request.** A host provides the layer for what it runs:
 
    ```ts
    // src/index.ts
-   export const ApiLayer = Layer.mergeAll(UserService.layer, InvitationService.layer).pipe(
-     Layer.provide(Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer)),
-     Layer.provide(Database.layer),
-   );
+   const InfraLayer = Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer).pipe(Layer.provide(Database.layer));
+
+   export const ApiLayer = Layer.mergeAll(UserService.layer, InvitationService.layer).pipe(Layer.provide(InfraLayer));
+   export const JobsLayer = Layer.mergeAll(InvitationJobs.layer).pipe(Layer.provide(InfraLayer));
    ```
+
+   A process that runs both provides `Layer.mergeAll(ApiLayer, JobsLayer)`; the shared `InfraLayer` reference is built once, so it still uses one pool.
 
    Auth resolves `CurrentActor` from the per-request `Credential`, so it is provided by `provideRequestContext` (see below); merging it into `ApiLayer` would resolve one actor at startup, with no credential, for every request.
 
@@ -41,7 +43,7 @@ Beside them sit `errors/` (domain errors), `schemas/` (input and output contract
 
 ## What a host does
 
-A host builds one runtime from `ApiLayer` at startup, then for each call: decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string from its transport (the package resolves the actor through its Auth seam — see `schemas.md` #6), runs the service method and maps each error tag to its own response.
+An HTTP host builds one runtime from `ApiLayer` at startup, so a job is a type error there; then for each call it decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string from its transport (the package resolves the actor through its Auth seam — see `schemas.md` #6), runs the service method and maps each error tag to its own response.
 
 ```ts
 // HTTP host (Hono)
@@ -66,9 +68,9 @@ declare const toResponse: <A>(c: Context, exit: Exit.Exit<A, DomainError>) => Re
 `provideRequestContext` is exported by the package: it provides the credential service and resolves `CurrentActor` through the Auth layer, so a host hands over one string and nothing else.
 
 ```ts
-// Script or worker host: same package, no HTTP
-await ManagedRuntime.make(ApiLayer).runPromise(
-  InvitationService.use((s) => s.expireStaleInvitations()),
+// Worker or script host: same package, no HTTP, built from JobsLayer
+await ManagedRuntime.make(JobsLayer).runPromise(
+  InvitationJobs.use((s) => s.expireStaleInvitations()),
 );
 ```
 

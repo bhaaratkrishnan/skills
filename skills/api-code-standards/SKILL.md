@@ -14,7 +14,7 @@ Each rule lives in one topic; other topics point to it. Rules are numbered conti
 | Topic | Read when the change touches |
 |---|---|
 | [`package.md`](package.md) | The package boundary, its exports, layer composition, config, external adapters, hosts, tests or lint config |
-| [`services.md`](services.md) | A use case: orchestration, transactions, authorization, side effects |
+| [`services.md`](services.md) | A use case, step, rule or job: file layout, orchestration, transactions, authorization, side effects |
 | [`bff.md`](bff.md) | A screen-shaped read per audience (BFF): composition, audience scoping, or a multi-step write that seems to belong to a screen |
 | [`errors.md`](errors.md) | Domain errors, error codes, `DatabaseError` handling, or mapping errors at a host |
 | [`schemas.md`](schemas.md) | Use case inputs and outputs, or the request context (`CurrentActor`) |
