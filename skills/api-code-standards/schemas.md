@@ -24,7 +24,7 @@ The package owns the contract of every use case, so a host reuses it instead of 
 
 Who is calling is part of the environment, not an argument.
 
-5. **The host hands the package a credential — an opaque string, such as a session token or a JWT — and the package sees only that string, never a cookie, header or request object.** Taking the string out of its transport (stripping `Bearer `, reading a cookie) is the host's job. What the package resolves it to is the `CurrentActor`:
+5. **The host hands the package a credential — an opaque string, such as a session token or a JWT — and the decoded request facts of #10; the package never sees a cookie, header or request object.** Taking them out of their transport (stripping `Bearer `, reading a cookie or `x-forwarded-for`) is the host's job. What the package resolves it to is the `CurrentActor`:
 
    ```ts
    // src/context/current-actor.ts
@@ -37,7 +37,7 @@ Who is calling is part of the environment, not an argument.
    ```
 
 6. **Identity is resolved in the package behind one `Auth` service, and every failed resolution is the same `Unauthorized` before the use case runs.**
-   - `Auth` is built once in `ApiLayer` (`package.md` #4) and exposes `resolve(credential) → Actor`; only the actor is per request. `provideRequestContext(credential)` resolves it and provides `CurrentActor` to the use case.
+   - `Auth` is built once in `ApiLayer` (`package.md` #4) and exposes `resolve(credential) → Actor`; only the actor is per request. `provideRequestContext({ credential, meta })` resolves it and provides `CurrentActor` and `CurrentRequest` (#10) to the use case.
    - One layer per credential format: a session-table lookup (below), or a JWT parse plus a liveness read (a signed token proves who issued it, not that the account is still live). A new credential format is a new layer, nothing else.
    - An empty, unknown, expired or locked credential fails **silently and uniformly**: no distinction between causes, never a use case running without an actor. A database failure is not a credential failure; it is a defect, as everywhere (`errors.md` #8).
    - `Unauthorized` is package-level, in no use case's inferred union; the host maps it through the same generic handler as every other tag (`errors.md` #6, #10).
@@ -77,13 +77,18 @@ Who is calling is part of the environment, not an argument.
      );
    }
 
-   // src/context/request-context.ts — exported; the one thing a host calls with the credential
+   // src/context/request-context.ts — exported; the one thing a host calls per request
    export const provideRequestContext =
-     (credential: string) =>
-     <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unauthorized, Exclude<R, CurrentActor> | Auth> =>
-       Auth.use((auth) => auth.resolve(credential)).pipe(
-         Effect.flatMap((actor) => Effect.provideService(self, CurrentActor, actor)),
-       );
+     ({ credential, meta }: { credential: string; meta: RequestMeta }) =>
+     <A, E, R>(self: Effect.Effect<A, E, R>) =>
+       Effect.gen(function* () {
+         const auth = yield* Auth;
+         const actor = yield* auth.resolve(credential);
+         return yield* self.pipe(
+           Effect.provideService(CurrentActor, actor),
+           Effect.provideService(CurrentRequest, meta),
+         );
+       });
    ```
 
 7. **The actor carries identity only; the organization a use case acts on is part of its input, and the actor's authority over it is read fresh by the service** (`services.md` #5).
@@ -91,6 +96,16 @@ Who is calling is part of the environment, not an argument.
    - A present `globalRole` is one of a vocabulary the package defines (exported constants or a union type). The Auth layer maps the host's credential into it, and a value the package does not recognize is a failed resolution, never an unrecognized pass.
 8. **A use case that acts on behalf of someone reads `yield* CurrentActor`, so a host that forgets to provide it fails to compile.** An org-scoped use case whose requirements lack `CurrentActor` is a review failure.
 9. **A use case run by the system (a cron job, a migration) takes no `CurrentActor`;** its requirements show that it runs unauthenticated, so it is a job and lives where `services.md` #14 puts it.
+10. **Facts about the request a use case needs (request id, client IP, user agent) reach it as `CurrentRequest`, a `RequestMeta` the host decoded — never the raw request.**
+    - The raw request would tie use cases to one host's framework, bring untyped header parsing into services (`services.md` #8), and let a use case read the credential itself, around `Auth`.
+    - `RequestMeta` holds only decoded fields, each added when a use case needs it; a field a host cannot know is optional. A new transport fact is a new field, never a header passed through.
+    - A use case that reads it states so in its requirements (`yield* CurrentRequest`). A job or script that runs such code provides its own (`{ requestId: jobRunId }`); a test provides it directly, as with `CurrentActor`.
+
+    ```ts
+    // src/context/current-request.ts
+    export type RequestMeta = { readonly requestId: string; readonly ip?: string; readonly userAgent?: string };
+    export class CurrentRequest extends Context.Service<CurrentRequest, RequestMeta>()("@app/context/CurrentRequest") {}
+    ```
 
 ## Changing a shipped contract
 

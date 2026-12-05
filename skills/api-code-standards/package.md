@@ -43,7 +43,7 @@ Beside them sit `errors/` (domain errors), `schemas/` (input and output contract
 
 ## What a host does
 
-An HTTP host builds one runtime from `ApiLayer` at startup, so a job is a type error there; then for each call it decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string from its transport (the package resolves the actor through its Auth seam — see `schemas.md` #6), runs the service method and maps each error tag to its own response.
+An HTTP host builds one runtime from `ApiLayer` at startup, so a job is a type error there; then for each call it decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string and the decoded request facts from its transport (the package resolves the actor through its Auth seam — see `schemas.md` #6, #10), runs the service method and maps each error tag to its own response.
 
 ```ts
 // HTTP host (Hono)
@@ -55,7 +55,10 @@ app.post("/invitations", async (c) => {
 
   const exit = await runtime.runPromiseExit(
     InvitationService.use((s) => s.inviteUser(decoded.value)).pipe(
-      provideRequestContext(c.req.header("authorization")?.replace(/^Bearer /, "") ?? ""),
+      provideRequestContext({
+        credential: c.req.header("authorization")?.replace(/^Bearer /, "") ?? "",
+        meta: { requestId: c.get("requestId"), ip: clientIp(c), userAgent: c.req.header("user-agent") },
+      }),
     ),
   );
   return toResponse(c, exit); // domain error → its status, code and message; defect → 500
@@ -65,7 +68,7 @@ app.post("/invitations", async (c) => {
 declare const toResponse: <A>(c: Context, exit: Exit.Exit<A, DomainError>) => Response;
 ```
 
-`provideRequestContext` is exported by the package (`schemas.md` #6): the host hands over one string, and an empty or bad one becomes `Unauthorized` before the use case runs.
+`provideRequestContext` is exported by the package (`schemas.md` #6, #10): the host hands over one credential string and the decoded `RequestMeta`, and an empty or bad credential becomes `Unauthorized` before the use case runs.
 
 ```ts
 // Worker or script host: same package, no HTTP, built from JobsLayer
