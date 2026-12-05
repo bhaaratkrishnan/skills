@@ -1,29 +1,237 @@
 ---
 name: api-code-standards
-description: Code standards for self-contained TypeScript API packages built on Effect and Drizzle. Use when writing, reviewing or refactoring API code, adding a use case or service, deciding where a database read or write belongs (repo or query), deciding where a screen-shaped read per audience belongs (BFF), defining errors or input schemas, or running statements and transactions.
+description: Code standards for self-contained TypeScript API packages built on Effect and Drizzle. Use when writing, reviewing or refactoring API code, adding a use case or service, a screen read (BFF), a repo or query, an error or input schema, or running statements and transactions.
 ---
 
 # API code standards
 
-The API package holds every use case and stays independent of any HTTP framework; hosts call its services. Each topic below is a standalone reference. Read the topic for every layer the change touches. Done means lint and typecheck pass, and every new or changed function has been checked against every rule of those topics that the linter does not enforce (`package.md`, *Enforced by tooling*), not just the ones that looked relevant.
+The API package holds every use case and knows nothing about HTTP. A host decodes input, provides the request context, calls one service method and maps errors.
 
-Every rule opens with a **bold one-line statement**; the text after it is the reasoning. Reading the bold lines of a topic is its checklist — read the reasoning when a rule's application is unclear.
+These rules are the ones that stop real bugs or keep code findable. Nothing else is mandated: write the obvious code. Add a rule only after a real bug or a real confusion.
 
-Each rule lives in one topic; other topics point to it. Rules are numbered continuously within each topic. When reviewing, cite violations by topic and rule number (`services #7`) so the fix is traceable to the standard.
+Read [`database.md`](database.md) for any repo, query, transaction or pagination work. When reviewing, cite rules by file and number (`SKILL #6`, `database #4`).
 
-| Topic | Read when the change touches |
-|---|---|
-| [`package.md`](package.md) | The package boundary, its exports, layer composition, config, external adapters, hosts, tests or lint config |
-| [`services.md`](services.md) | A use case, step, rule or job: file layout, orchestration, transactions, authorization, side effects; and the generator style (#15) every layer follows |
-| [`bff.md`](bff.md) | A screen-shaped read per audience (BFF): composition, audience scoping, or a multi-step write that seems to belong to a screen |
-| [`errors.md`](errors.md) | Domain errors, error codes, `DatabaseError` handling, or mapping errors at a host |
-| [`schemas.md`](schemas.md) | Use case inputs and outputs, or the request context (`CurrentActor`, `CurrentRequest`, the `resolveActor` step, `provideRequestContext`) |
-| [`contracts.md`](contracts.md) | Changing a shipped input, output, method name or error code |
-| [`data-access.md`](data-access.md) | Database reads or writes: repos, queries, counts, method naming, pagination, or where a new one belongs |
-| [`database.md`](database.md) | Running statements (`runQuery`, `runTransaction`), transactions, `DatabaseError`, or repo and query layer wiring |
+Examples use **Effect 4** (`Context.Service`, `Schema.TaggedError`, `Effect.catchCause`). On Effect 3, translate the API; the rules stay the same.
 
-## Versions
+## Layout
 
-Examples are written against **Effect 4** (`effect@^4.1`): `Context.Service`, `Schema.TaggedError`, `Schema.check`, `Effect.catchCause`, `Layer.mock`. On Effect 3 several of these differ (`Context.Tag`, `Effect.catchAllCause`, `Schema.filter`); the rules stay the same, translate the API.
+```
+src/
+  context/                CurrentActor, CurrentRequest, provideRequestContext
+  services/
+    <domain>.service.ts   one file per domain
+    auth.service.ts       resolveActor
+    bff/<audience>.bff.ts one file per audience
+  repos/<table>.repo.ts   one file per table          (database.md)
+  queries/<root>.query.ts one file per root entity    (database.md)
+  schemas/<domain>.schema.ts
+  errors/<domain>.errors.ts, index.ts
+```
 
-Layer directories below are the defaults (`src/services`, `src/repos`, `src/queries`, `src/errors`, `src/schemas`, `src/context`). A project that names them differently keeps its names; the rules stay the same.
+A project that names these folders differently keeps its names.
+
+## Services
+
+1. **One file per domain, `src/services/<domain>.service.ts`. Each method on the service is one use case a host may call.**
+   - Helpers the use cases share are plain functions in the same file.
+   - Split a domain into a folder only when the file becomes hard to read (around 300+ lines).
+2. **A use case never calls another service's method. Shared logic is a helper function, exported from its domain file and never from the package.**
+   - Calling a use case re-runs its authorization and opens a second transaction.
+3. **Each method is `Effect.fn("<Service>.<method>")` and ends with `Effect.catchTag("DatabaseError", Effect.die)`.**
+   - The name becomes the tracing span.
+   - The catch keeps database failures out of the host's error union (#16).
+4. **Sequential code is a generator (`Effect.fn`, `Effect.gen`), never a `pipe` chain of `flatMap` or `andThen`.**
+   - `.pipe` is for applying combinators to a finished effect: `catchTag`, `provideService`, `timeout`, `retry`, a single `map`.
+5. **Authorization lives in the use case. It reads membership and role fresh, from `CurrentActor` and the input's scope.**
+   - Never from token claims or cached data.
+   - A host guard may reject early, but it never makes a request correct.
+6. **In a scoped use case, every read and write carries the scope into the statement** (`WHERE id = ? AND organization_id = ?`), or checks a fetched row against it.
+   - An authorization check that passes while the fetch ignores the scope is a cross-tenant leak.
+7. **A read followed by a write, or more than one write, runs in one `runTransaction`** (`database #3`).
+   - An invariant that must hold under concurrency (seat limits, one active invite per email) is enforced by the database: a constraint, a conditional write or a `ForUpdate` lock (`database #13`). A transaction alone does not stop two requests passing the same check.
+8. **Side effects outside the database (mail, storage, queues) run after the commit. A failure is logged, not returned.**
+   - Catch with `Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), …)`, so interruption still propagates.
+9. **A required `find*` that returns `null` becomes a domain error in the use case** (`OrganizationNotFound`), never a `null` returned to the host.
+10. **Time comes from Effect's `Clock`, never `new Date()`.** Tests then control it.
+11. **A method that does not require `CurrentActor` runs for anyone. Only a worker or cron host calls it, never a public route.**
+
+```ts
+// src/services/organization-member.service.ts
+
+// helper shared by this domain's use cases (#1)
+export const requireOrganizationAdmin = Effect.fn("requireOrganizationAdmin")(
+  function* (organizationId: string, tx: DbTxType) {
+    const actor = yield* CurrentActor;
+    const memberRepo = yield* OrganizationMemberRepo;
+    const membership = yield* memberRepo.findOrganizationMemberByUserIdAndOrganizationId(
+      { userId: actor.userId, organizationId },
+      tx,
+    );
+    if (membership?.role !== "admin") return yield* new Forbidden({ action: "manageMembers" });
+  },
+);
+
+const make = Effect.gen(function* () {
+  const { runTransaction } = yield* Database;
+  const organizationRepo = yield* OrganizationRepo;
+  const memberRepo = yield* OrganizationMemberRepo;
+  const mailer = yield* Mailer;
+
+  return {
+    addMember: Effect.fn("OrganizationMemberService.addMember")(
+      function* (input: AddMemberInput) {
+        const member = yield* runTransaction((tx) =>
+          Effect.gen(function* () {
+            // the row lock serializes concurrent adds, so the seat count cannot race (#7)
+            const organization = yield* organizationRepo.findOrganizationByIdForUpdate(input.organizationId, tx);
+            if (!organization) return yield* new OrganizationNotFound({ organizationId: input.organizationId });
+
+            yield* requireOrganizationAdmin(organization.id, tx);
+
+            const used = yield* memberRepo.countOrganizationMembersByOrganizationId({ organizationId: organization.id }, tx);
+            if (used >= organization.seats) return yield* new SeatLimitReached({ seats: organization.seats });
+
+            return yield* memberRepo.createOrganizationMember(
+              { data: { organizationId: organization.id, userId: input.userId, role: input.role } },
+              tx,
+            );
+          }),
+        );
+
+        // after the commit; a failed mail is logged, not returned (#8)
+        yield* mailer.sendMemberAdded(member).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) => Effect.logError("Failed to send member-added email", cause),
+          ),
+        );
+        return member;
+      },
+      Effect.catchTag("DatabaseError", Effect.die),
+    ),
+  };
+});
+
+export class OrganizationMemberService extends Context.Service<OrganizationMemberService>()(
+  "@app/services/OrganizationMemberService",
+  { make },
+) {
+  static readonly layer = Layer.effect(OrganizationMemberService, OrganizationMemberService.make);
+}
+```
+
+The inferred type of `addMember` is its contract: `Effect<OrganizationMember, OrganizationNotFound | Forbidden | SeatLimitReached, CurrentActor>`.
+
+## Screen reads (BFF)
+
+A page view needs composed data in a shape that differs per audience: an admin dashboard's totals, an org portal's member list with stats.
+
+12. **A screen read lives in `src/services/bff/<audience>.bff.ts`: one service per audience, one method per screen.**
+    - Screens never appear in domain services, and a screen name never names a query file.
+    - The host route stays thin: decode, provide context, call one method.
+13. **A screen service only reads, and checks its own audience:** `globalRole` for platform staff, a fresh membership read for org audiences.
+    - A write is a domain use case, wherever its route sits.
+14. **Values a screen compares ("12 of 15 seats used") come from one statement. Independent tiles may come from separate statements run with `Effect.all`.**
+    - Two statements see two snapshots, so a write between them skews compared values.
+
+## Errors
+
+15. **Each domain error is its own `Schema.TaggedError` with a `code` and a `status`. One class per failure.**
+
+    ```ts
+    // src/errors/organization.errors.ts
+    export class OrganizationNotFound extends Schema.TaggedError<OrganizationNotFound>()("OrganizationNotFound", {
+      code: Schema.tag("ORGANIZATION_NOT_FOUND"),
+      organizationId: Schema.String,
+    }) {
+      get status() { return 404 as const; }
+    }
+    ```
+
+    - `_tag` is its identity inside Effect (`catchTag`). `code` is its identity on the wire.
+    - Construct with fields only (`new OrganizationNotFound({ organizationId })`); `Schema.tag` fills `code`.
+16. **Nothing in the package throws. Services fail with `return yield* new X(…)`.**
+    - `DatabaseError` stays typed in repos and queries, and becomes a defect at the service boundary (#3).
+    - `src/errors/index.ts` exports every error and their `DomainError` union.
+17. **Authorization uses two shared errors: `Unauthorized` (no valid credential) and `Forbidden({ action })` (an actor without authority).**
+    - Never split `Forbidden` by reason. That tells an attacker which check failed.
+
+## Request context
+
+Who is calling is part of the environment, not an argument.
+
+18. **The host hands the package a credential string and a decoded `RequestMeta`. The package never sees headers, cookies or the request object.**
+19. **`provideRequestContext` resolves the actor with `resolveActor` and provides `CurrentActor` and `CurrentRequest`. Every failed resolution is the same `Unauthorized`.**
+    - `resolveActor` lives in `src/services/auth.service.ts`. It verifies the credential, reads the user live, and maps the role. It never trusts token claims.
+    - The actor carries identity only: `userId` and an optional `globalRole`. Organization roles are read fresh by each use case (#5).
+    - A use case that acts for someone reads `yield* CurrentActor`, so a host that forgets the context fails to compile.
+
+```ts
+// src/context/current-actor.ts
+export const GlobalRoles = ["product_admin", "super_admin"] as const;
+export type GlobalRole = (typeof GlobalRoles)[number];
+export const isGlobalRole = (value: string): value is GlobalRole => (GlobalRoles as readonly string[]).includes(value);
+
+export type Actor = { readonly userId: string; readonly globalRole?: GlobalRole };
+export class CurrentActor extends Context.Service<CurrentActor, Actor>()("@app/context/CurrentActor") {}
+
+// src/context/current-request.ts
+export type RequestMeta = { readonly requestId: string; readonly ip?: string; readonly userAgent?: string };
+export class CurrentRequest extends Context.Service<CurrentRequest, RequestMeta>()("@app/context/CurrentRequest") {}
+
+// src/context/request-context.ts — the one thing a host calls per request
+export const provideRequestContext =
+  ({ credential, meta }: { credential: string; meta: RequestMeta }) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const actor = yield* resolveActor(credential).pipe(Effect.catchTag("DatabaseError", Effect.die));
+      return yield* self.pipe(
+        Effect.provideService(CurrentActor, actor),
+        Effect.provideService(CurrentRequest, meta),
+      );
+    });
+```
+
+## Package and host
+
+20. **The package imports no HTTP framework. It exports services, `ApiLayer`, schemas, errors and `context`. Repos and queries stay internal.**
+21. **Config is read through Effect `Config` inside the layer that needs it. Nothing reads `process.env`.**
+    - Each external system (mail, storage, payment) is its own service with a real layer and a test layer. Services call it, never the vendor SDK.
+22. **Each use case input is an Effect `Schema` in `src/schemas/<domain>.schema.ts`. The host decodes it once at the edge, and a failed decode is one uniform 400.**
+    - The service trusts the decoded type and checks business rules only.
+    - A framework that takes Standard Schema gets `Schema.toStandardSchemaV1(Input)`.
+23. **A host route is: decode, `provideRequestContext`, call one method, map errors with one handler typed to `DomainError`.**
+    - Defects are logged once by the runtime wrapper and answered with a generic 500.
+
+```ts
+// src/index.ts
+const InfraLayer = Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer).pipe(Layer.provide(Database.layer));
+// provideMerge keeps the repos resolveActor needs in the host's runtime; their tags stay unexported
+export const ApiLayer = Layer.mergeAll(OrganizationMemberService.layer, AdminBff.layer).pipe(
+  Layer.provideMerge(InfraLayer),
+);
+
+// HTTP host (Hono)
+const runtime = ManagedRuntime.make(ApiLayer);
+
+app.post("/members", async (c) => {
+  const decoded = Schema.decodeUnknownExit(AddMemberInput)(await c.req.json());
+  if (Exit.isFailure(decoded)) return invalidInput(c, decoded.cause);
+
+  const exit = await runtime.runPromiseExit(
+    OrganizationMemberService.use((s) => s.addMember(decoded.value)).pipe(
+      provideRequestContext({
+        credential: c.req.header("authorization")?.replace(/^Bearer /, "") ?? "",
+        meta: { requestId: c.get("requestId"), userAgent: c.req.header("user-agent") },
+      }),
+    ),
+  );
+  return toResponse(c, exit); // domain error → its status and code; defect → 500
+});
+```
+
+## Tests
+
+24. **A use case test provides the service layer with mocked repos (`Layer.mock`) and `CurrentActor` directly. Every error tag in its inferred union has a test that triggers it.**
+25. **Repos and queries are tested against a real, disposable database.** A mock cannot check a join or a filter.
+26. **`resolveActor` has its own tests:** a valid credential gives an actor, and each failure cause gives `Unauthorized`.
