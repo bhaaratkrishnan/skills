@@ -182,7 +182,7 @@ A page view needs composed data in a shape that differs per audience: an admin d
 
 ## Errors
 
-15. **Each domain error is its own `Schema.TaggedError` with a `code` tag and a static `status`. One class per failure.**
+15. **Each domain error is its own `Schema.TaggedError` with a `code` and a `status`. One class per failure.**
 
     ```ts
     // src/errors/organization.errors.ts
@@ -190,13 +190,11 @@ A page view needs composed data in a shape that differs per audience: an admin d
       code: Schema.tag("ORGANIZATION_NOT_FOUND"),
       organizationId: Schema.String,
     }) {
-      static readonly status = 404 as const;
-      get status() { return OrganizationNotFound.status; }
+      get status() { return 404 as const; }
     }
     ```
 
     - `_tag` is its identity inside Effect (`catchTag`). `code` is its identity on the wire.
-    - `status` is static so a host can declare the error from the class alone, without an instance (#23).
     - Construct with fields only (`new OrganizationNotFound({ organizationId })`); `Schema.tag` fills `code`.
 16. **Nothing in the package throws. Services fail with `return yield* new X(…)`.**
     - `DatabaseError` stays typed in repos and queries, and becomes a defect at the service boundary (#3).
@@ -287,8 +285,6 @@ export class AuthService extends Context.Service<AuthService>()("@app/services/A
     - A framework that takes Standard Schema gets `Schema.toStandardSchemaV1(Input)`.
 23. **A host route is: decode, `provideRequestContext`, call one method, map errors with one handler typed to `DomainError`.**
     - Defects are logged once by the runtime wrapper and answered with a generic 500.
-    - The route declares the errors its use case can fail with, built from the error classes (`defineErrors(...)`: `code` → `status` and a data schema of the fields), so the client and the API spec see them typed.
-    - The run wrapper takes the same list and fails to compile when the use case's error union holds an error the list lacks. `Unauthorized` and `Forbidden` are declared once for every route.
 
 ```ts
 // src/index.ts
@@ -314,17 +310,6 @@ app.post("/members", async (c) => {
   );
   return toResponse(c, exit); // domain error → its status and code; defect → 500
 });
-
-// oRPC host: the declared list is the route's error contract (#23)
-const changeRoleErrors = [OrganizationMemberNotFound, LastOrganizationAdmin] as const;
-
-const changeRole = BaseRouter.route({ method: "PUT", path: "/{userId}/role" })
-  .input(ChangeRoleTransport)
-  .errors(defineErrors(...changeRoleErrors)) // typed errors for the client and OpenAPI
-  .handler(({ input, context }) =>
-    // compile error if changeOrganizationMemberRole can fail with an error not in the list
-    runUseCase(changeRoleErrors, OrganizationMemberService.use((s) => s.changeOrganizationMemberRole(input)), context.reqHeaders),
-  );
 ```
 
 ## Tests
