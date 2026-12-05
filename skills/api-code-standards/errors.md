@@ -33,7 +33,7 @@ Errors split by who can act on them:
 4. **`message` is one developer-facing English sentence built from the fields.** It appears in logs and traces and is the default text in a response; a client picks what to show its users from `code`.
 5. **One class per distinct failure, so each code maps to one response and a method's error union lists every failure by name.** A generic error class with a `code` string erases that union.
 6. **Authorization failures are the deliberate exception to #5: one `Unauthorized` and one `Forbidden({ action })` for the whole package, in `src/errors/auth.errors.ts`.**
-   - `Unauthorized` (no actor) belongs to the Auth seam (`schemas.md` #6).
+   - `Unauthorized` (no actor) belongs to the `resolveActor` step (`schemas.md` #6).
    - `Forbidden` (an actor without authority) is raised by use cases and appears in their unions, like any domain error.
    - A client responds to every refusal the same way, and splitting `Forbidden` by reason (not a member, wrong role, wrong org) would tell an attacker which check failed. `action` names the use case for logs; it never says why.
 

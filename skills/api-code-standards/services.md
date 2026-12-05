@@ -56,7 +56,7 @@ A service is the only layer a host calls. Each method is one **use case**, named
     - An actor use case fails closed: a host that forgets the credential does not compile (`schemas.md` #8). A job requires nothing, so on an HTTP runtime it would compile and run for anyone. Keeping it out of `ApiLayer` makes that call a type error.
     - A route that must run a job does it on purpose: a cron endpoint authenticated by its own secret, whose host provides `JobsLayer`; or an actor use case (an admin's "run now") that checks the actor and calls the job's steps.
     - A method in `index.ts` whose requirements lack `CurrentActor` is a review failure.
-15. **Sequential Effect code is written as a generator — `Effect.fn` for a method, `Effect.gen` for everything else — never as a `pipe` chain of `flatMap`, `andThen` or `map`.** This holds in every layer: use cases, steps, jobs, repos, queries, `Auth` and the context helpers.
+15. **Sequential Effect code is written as a generator — `Effect.fn` for a method, `Effect.gen` for everything else — never as a `pipe` chain of `flatMap`, `andThen` or `map`.** This holds in every layer: use cases, steps, jobs, repos, queries and the context helpers.
     - A generator reads top to bottom like the code it replaces, keeps every intermediate value in scope, and puts each failure on the line that causes it (`return yield* new X()`).
     - `.pipe` stays for applying combinators to a finished effect: `catchTag`, `catchCauseIf`, `provideService`, `timeout`, `retry`, `withSpan`, and the second argument of `Effect.fn`. A combinator that takes a callback with more than one effectful step writes that callback as a generator too.
     - A `flatMap` or `andThen` chain is a review failure: rewrite it as a generator.

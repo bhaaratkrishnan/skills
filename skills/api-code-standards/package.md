@@ -30,20 +30,20 @@ Beside them sit `errors/` (domain errors), `schemas/` (input and output contract
    // src/index.ts
    const InfraLayer = Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer).pipe(Layer.provide(Database.layer));
 
-   export const ApiLayer = Layer.mergeAll(Auth.sessionLayer, UserService.layer, InvitationService.layer).pipe(Layer.provide(InfraLayer));
+   export const ApiLayer = Layer.mergeAll(UserService.layer, InvitationService.layer).pipe(Layer.provideMerge(InfraLayer));
    export const JobsLayer = Layer.mergeAll(InvitationJobs.layer).pipe(Layer.provide(InfraLayer));
    ```
 
    A process that runs both provides `Layer.mergeAll(ApiLayer, JobsLayer)`; the shared `InfraLayer` reference is built once, so it still uses one pool.
 
-   `ApiLayer` includes `Auth` (`schemas.md` #6), built once on the same pool; what is per request is the `CurrentActor` it resolves, provided by `provideRequestContext`. `JobsLayer` has no `Auth`: a job runs without an actor.
+   `ApiLayer` uses `provideMerge` so the repos `resolveActor` reads (`schemas.md` #6) are in the host's runtime, on the same pool; the repo tags stay unexported, so a host still cannot call them. What is per request is the `CurrentActor`, provided by `provideRequestContext`. `JobsLayer` never resolves an actor: a job runs without one.
 
 5. **Configuration is read through Effect `Config` inside the layer that needs it; code reads `process.env` nowhere.** `Database.layer` reads the connection string, `Mailer.layer` its credentials, and a host supplies config through a `ConfigProvider` when it needs to.
 6. **Each external system (mail, object storage, payment, queue) is its own service with a real layer and, where tests need it, a `layerTest`; services call the adapter, never the vendor SDK.** An adapter's contract states what happens when its system is down — retry, a domain error, or a defect — so the service's tolerable handling (`services.md` #4) rests on a decision, never an accident.
 
 ## What a host does
 
-An HTTP host builds one runtime from `ApiLayer` at startup, so a job is a type error there; then for each call it decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string and the decoded request facts from its transport (the package resolves the actor through its Auth seam — see `schemas.md` #6, #10), runs the service method and maps each error tag to its own response.
+An HTTP host builds one runtime from `ApiLayer` at startup, so a job is a type error there; then for each call it decodes the input with the package's schema (a failure is the uniform 400 of `schemas.md` #2), provides the credential string and the decoded request facts from its transport (the package resolves the actor with its `resolveActor` step — see `schemas.md` #6, #10), runs the service method and maps each error tag to its own response.
 
 ```ts
 // HTTP host (Hono)
@@ -81,7 +81,7 @@ await ManagedRuntime.make(JobsLayer).runPromise(
 
 7. **A use case is tested against the service with its dependencies replaced by layers, and the actor provided directly as `CurrentActor`.**
    - `Layer.mock(UserRepo)({ findUserById: … })` covers the methods the test exercises; `layerTest` covers adapters.
-   - Providing `CurrentActor` directly keeps the test about the use case; the credential-to-actor path is covered once, by the Auth layer's own tests (`schemas.md` #6).
+   - Providing `CurrentActor` directly keeps the test about the use case; the credential-to-actor path is covered once, by the `resolveActor` step's own tests (`schemas.md` #6).
 
    ```ts
    it.effect("rejects an invite when the seats are full", () =>
