@@ -21,6 +21,7 @@ src/
   services/
     <domain>.service.ts   one file per domain
     auth.service.ts       AuthService: resolveActor, GlobalRoles
+    authorization.service.ts  AuthorizationService: the policies, require
     bff/<audience>.bff.ts one file per audience
   repos/<table>.repo.ts   one file per table          (database.md)
   queries/<root>.query.ts one file per root entity    (database.md)
@@ -35,7 +36,7 @@ A project that names these folders differently keeps its names.
 1. **One file per domain, `src/services/<domain>.service.ts`. Each method on the service is one use case a host may call.**
    - Helpers the use cases share are plain functions in the same file.
    - Split a domain into a folder only when the file becomes hard to read (around 300+ lines).
-   - `AuthService` is the one exception: it is not exported, and only `provideRequestContext` calls it (#19).
+   - `AuthService` and `AuthorizationService` are the exceptions: neither is exported or reachable from a host. `provideRequestContext` calls `AuthService` (#19); use cases call `AuthorizationService` (#5).
 2. **A use case never calls another service's method. Shared logic is a helper function, exported from its domain file and never from the package.**
    - Calling a use case re-runs its authorization and opens a second transaction.
 3. **Each method is `Effect.fn("<Service>.<method>")` and ends with `Effect.catchTag("DatabaseError", Effect.die)`.**
@@ -43,8 +44,12 @@ A project that names these folders differently keeps its names.
    - The catch keeps database failures out of the host's error union (#16).
 4. **Sequential code is a generator (`Effect.fn`, `Effect.gen`), never a `pipe` chain of `flatMap` or `andThen`.**
    - `.pipe` is for applying combinators to a finished effect: `catchTag`, `provideService`, `timeout`, `retry`, a single `map`.
-5. **Authorization lives in the use case. It reads membership and role fresh, from `CurrentActorContext` and the input's scope.**
-   - Never from token claims or cached data.
+5. **Every use case that acts for someone starts with `yield* authorization.require("<action>", scope)`. Who may attempt each action is one policy in `AuthorizationService`.**
+   - The policy map in `authorization.service.ts` is the whole permission matrix. Review access there, not across services.
+   - Actions are the map's keys, so a misspelled action does not compile, and `Forbidden({ action })` always names a real policy.
+   - Policies read role and membership fresh, from `CurrentActorContext` and the scope. Never from token claims or cached data. `super_admin` passes every action without being listed.
+   - A policy answers only "may this actor attempt this action on this scope?" Rules that depend on the data (the last admin, a fetched row's scope under #6) stay in the use case.
+   - Call `require` before `runTransaction`: it reads `CurrentActorContext`, and a transaction callback takes no services.
    - A host guard may reject early, but it never makes a request correct.
 6. **In a scoped use case, every read and write carries the scope into the statement** (`WHERE id = ? AND organization_id = ?`), or checks a fetched row against it.
    - An authorization check that passes while the fetch ignores the scope is a cross-tenant leak.
@@ -59,21 +64,9 @@ A project that names these folders differently keeps its names.
 ```ts
 // src/services/organization-member.service.ts
 
-// helper shared by this domain's use cases (#1)
-export const requireOrganizationAdmin = Effect.fn("requireOrganizationAdmin")(
-  function* (organizationId: string, tx: DbTxType) {
-    const actor = yield* CurrentActorContext;
-    const memberRepo = yield* OrganizationMemberRepo;
-    const membership = yield* memberRepo.findOrganizationMemberByUserIdAndOrganizationId(
-      { userId: actor.userId, organizationId },
-      tx,
-    );
-    if (membership?.role !== "admin") return yield* new Forbidden({ action: "manageMembers" });
-  },
-);
-
 const make = Effect.gen(function* () {
   const { runTransaction } = yield* Database;
+  const authorization = yield* AuthorizationService;
   const organizationRepo = yield* OrganizationRepo;
   const memberRepo = yield* OrganizationMemberRepo;
   const mailer = yield* Mailer;
@@ -81,13 +74,13 @@ const make = Effect.gen(function* () {
   return {
     addMember: Effect.fn("OrganizationMemberService.addMember")(
       function* (input: AddMemberInput) {
+        yield* authorization.require("addOrganizationMember", { organizationId: input.organizationId }); // #5
+
         const member = yield* runTransaction((tx) =>
           Effect.gen(function* () {
             // the row lock serializes concurrent adds, so the seat count cannot race (#7)
             const organization = yield* organizationRepo.findOrganizationByIdForUpdate(input.organizationId, tx);
             if (!organization) return yield* new OrganizationNotFound({ organizationId: input.organizationId });
-
-            yield* requireOrganizationAdmin(organization.id, tx);
 
             const used = yield* memberRepo.countOrganizationMembersByOrganizationId({ organizationId: organization.id }, tx);
             if (used >= organization.seats) return yield* new SeatLimitReached({ seats: organization.seats });
@@ -123,6 +116,58 @@ export class OrganizationMemberService extends Context.Service<OrganizationMembe
 
 The inferred type of `addMember` is its contract: `Effect<OrganizationMember, OrganizationNotFound | Forbidden | SeatLimitReached, CurrentActorContext>`.
 
+```ts
+// src/services/authorization.service.ts
+export type Scope = { readonly organizationId?: string };
+type Policy = (actor: Actor, scope: Scope) => Effect.Effect<boolean, DatabaseError>;
+
+const globalRole = (...roles: ReadonlyArray<GlobalRole>): Policy => (actor) =>
+  Effect.succeed(actor.globalRole !== undefined && roles.includes(actor.globalRole));
+
+const anyOf = (...policies: ReadonlyArray<Policy>): Policy => (actor, scope) =>
+  Effect.gen(function* () {
+    for (const policy of policies) if (yield* policy(actor, scope)) return true;
+    return false;
+  });
+
+const make = Effect.gen(function* () {
+  const memberRepo = yield* OrganizationMemberRepo;
+
+  // read fresh: the actor is an admin of the scope's organization right now
+  const organizationAdmin: Policy = (actor, scope) =>
+    Effect.gen(function* () {
+      if (scope.organizationId === undefined) return false;
+      const membership = yield* memberRepo.findOrganizationMemberByUserIdAndOrganizationId(
+        { userId: actor.userId, organizationId: scope.organizationId },
+      );
+      return membership?.role === "admin";
+    });
+
+  // the permission matrix
+  const policies = {
+    addOrganizationMember: anyOf(globalRole("product_admin"), organizationAdmin),
+    removeOrganizationMember: globalRole("product_admin"),
+  } satisfies Record<string, Policy>;
+
+  return {
+    require: Effect.fn("AuthorizationService.require")(
+      function* (action: keyof typeof policies, scope: Scope = {}) {
+        const actor = yield* CurrentActorContext;
+        if (actor.globalRole === "super_admin") return;
+        if (!(yield* policies[action](actor, scope))) return yield* new Forbidden({ action });
+      },
+      Effect.catchTag("DatabaseError", Effect.die),
+    ),
+  };
+});
+
+export class AuthorizationService extends Context.Service<AuthorizationService>()("@app/services/AuthorizationService", { make }) {
+  static readonly layer = Layer.effect(AuthorizationService, AuthorizationService.make);
+}
+```
+
+`ApiLayer` provides `AuthorizationService.layer` to the use case services and does not merge it, so a host cannot reach it.
+
 ## Screen reads (BFF)
 
 A page view needs composed data in a shape that differs per audience: an admin dashboard's totals, an org portal's member list with stats.
@@ -156,6 +201,7 @@ A page view needs composed data in a shape that differs per audience: an admin d
     - `src/errors/index.ts` exports every error and their `DomainError` union.
 17. **Authorization uses two shared errors: `Unauthorized` (no valid credential) and `Forbidden({ action })` (an actor without authority).**
     - Never split `Forbidden` by reason. That tells an attacker which check failed.
+    - `Forbidden` is raised only by `AuthorizationService.require` (#5).
 
 ## Request context
 
