@@ -17,10 +17,10 @@ Examples use **Effect 4** (`Context.Service`, `Schema.TaggedError`, `Effect.catc
 
 ```
 src/
-  context/                CurrentActor, CurrentRequest, provideRequestContext
+  context/<name>.context.ts  CurrentActorContext, CurrentRequestContext, provideRequestContext
   services/
     <domain>.service.ts   one file per domain
-    auth.service.ts       resolveActor
+    auth.service.ts       AuthService: resolveActor, GlobalRoles
     bff/<audience>.bff.ts one file per audience
   repos/<table>.repo.ts   one file per table          (database.md)
   queries/<root>.query.ts one file per root entity    (database.md)
@@ -35,6 +35,7 @@ A project that names these folders differently keeps its names.
 1. **One file per domain, `src/services/<domain>.service.ts`. Each method on the service is one use case a host may call.**
    - Helpers the use cases share are plain functions in the same file.
    - Split a domain into a folder only when the file becomes hard to read (around 300+ lines).
+   - `AuthService` is the one exception: it is not exported, and only `provideRequestContext` calls it (#19).
 2. **A use case never calls another service's method. Shared logic is a helper function, exported from its domain file and never from the package.**
    - Calling a use case re-runs its authorization and opens a second transaction.
 3. **Each method is `Effect.fn("<Service>.<method>")` and ends with `Effect.catchTag("DatabaseError", Effect.die)`.**
@@ -42,7 +43,7 @@ A project that names these folders differently keeps its names.
    - The catch keeps database failures out of the host's error union (#16).
 4. **Sequential code is a generator (`Effect.fn`, `Effect.gen`), never a `pipe` chain of `flatMap` or `andThen`.**
    - `.pipe` is for applying combinators to a finished effect: `catchTag`, `provideService`, `timeout`, `retry`, a single `map`.
-5. **Authorization lives in the use case. It reads membership and role fresh, from `CurrentActor` and the input's scope.**
+5. **Authorization lives in the use case. It reads membership and role fresh, from `CurrentActorContext` and the input's scope.**
    - Never from token claims or cached data.
    - A host guard may reject early, but it never makes a request correct.
 6. **In a scoped use case, every read and write carries the scope into the statement** (`WHERE id = ? AND organization_id = ?`), or checks a fetched row against it.
@@ -53,7 +54,7 @@ A project that names these folders differently keeps its names.
    - Catch with `Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), …)`, so interruption still propagates.
 9. **A required `find*` that returns `null` becomes a domain error in the use case** (`OrganizationNotFound`), never a `null` returned to the host.
 10. **Time comes from Effect's `Clock`, never `new Date()`.** Tests then control it.
-11. **A method that does not require `CurrentActor` runs for anyone. Only a worker or cron host calls it, never a public route.**
+11. **A method that does not require `CurrentActorContext` runs for anyone. Only a worker or cron host calls it, never a public route.**
 
 ```ts
 // src/services/organization-member.service.ts
@@ -61,7 +62,7 @@ A project that names these folders differently keeps its names.
 // helper shared by this domain's use cases (#1)
 export const requireOrganizationAdmin = Effect.fn("requireOrganizationAdmin")(
   function* (organizationId: string, tx: DbTxType) {
-    const actor = yield* CurrentActor;
+    const actor = yield* CurrentActorContext;
     const memberRepo = yield* OrganizationMemberRepo;
     const membership = yield* memberRepo.findOrganizationMemberByUserIdAndOrganizationId(
       { userId: actor.userId, organizationId },
@@ -120,7 +121,7 @@ export class OrganizationMemberService extends Context.Service<OrganizationMembe
 }
 ```
 
-The inferred type of `addMember` is its contract: `Effect<OrganizationMember, OrganizationNotFound | Forbidden | SeatLimitReached, CurrentActor>`.
+The inferred type of `addMember` is its contract: `Effect<OrganizationMember, OrganizationNotFound | Forbidden | SeatLimitReached, CurrentActorContext>`.
 
 ## Screen reads (BFF)
 
@@ -161,35 +162,71 @@ A page view needs composed data in a shape that differs per audience: an admin d
 Who is calling is part of the environment, not an argument.
 
 18. **The host hands the package a credential string and a decoded `RequestMeta`. The package never sees headers, cookies or the request object.**
-19. **`provideRequestContext` resolves the actor with `resolveActor` and provides `CurrentActor` and `CurrentRequest`. Every failed resolution is the same `Unauthorized`.**
-    - `resolveActor` lives in `src/services/auth.service.ts`. It verifies the credential, reads the user live, and maps the role. It never trusts token claims.
+19. **`provideRequestContext` resolves the actor with `AuthService.resolveActor` and provides `CurrentActorContext` and `CurrentRequestContext`. Every failed resolution is the same `Unauthorized`.**
+    - `AuthService` lives in `src/services/auth.service.ts` and owns everything about authentication: verifying the credential, reading the user live, mapping the role, and the `GlobalRoles` list. It never trusts token claims.
     - The actor carries identity only: `userId` and an optional `globalRole`. Organization roles are read fresh by each use case (#5).
-    - A use case that acts for someone reads `yield* CurrentActor`, so a host that forgets the context fails to compile.
+    - A use case that acts for someone reads `yield* CurrentActorContext`, so a host that forgets the context fails to compile.
+    - Context files are named `<name>.context.ts` and their classes `<Name>Context`. They hold types, tags and the provider, never logic.
 
 ```ts
-// src/context/current-actor.ts
-export const GlobalRoles = ["product_admin", "super_admin"] as const;
-export type GlobalRole = (typeof GlobalRoles)[number];
-export const isGlobalRole = (value: string): value is GlobalRole => (GlobalRoles as readonly string[]).includes(value);
+// src/context/current-actor.context.ts
+import type { GlobalRole } from "../services/auth.service";
 
 export type Actor = { readonly userId: string; readonly globalRole?: GlobalRole };
-export class CurrentActor extends Context.Service<CurrentActor, Actor>()("@app/context/CurrentActor") {}
+export class CurrentActorContext extends Context.Service<CurrentActorContext, Actor>()("@app/context/CurrentActorContext") {}
 
-// src/context/current-request.ts
+// src/context/current-request.context.ts
 export type RequestMeta = { readonly requestId: string; readonly ip?: string; readonly userAgent?: string };
-export class CurrentRequest extends Context.Service<CurrentRequest, RequestMeta>()("@app/context/CurrentRequest") {}
+export class CurrentRequestContext extends Context.Service<CurrentRequestContext, RequestMeta>()("@app/context/CurrentRequestContext") {}
 
-// src/context/request-context.ts — the one thing a host calls per request
+// src/context/request.context.ts — the one thing a host calls per request
 export const provideRequestContext =
   ({ credential, meta }: { credential: string; meta: RequestMeta }) =>
   <A, E, R>(self: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
-      const actor = yield* resolveActor(credential).pipe(Effect.catchTag("DatabaseError", Effect.die));
+      const authService = yield* AuthService;
+      const actor = yield* authService.resolveActor(credential);
       return yield* self.pipe(
-        Effect.provideService(CurrentActor, actor),
-        Effect.provideService(CurrentRequest, meta),
+        Effect.provideService(CurrentActorContext, actor),
+        Effect.provideService(CurrentRequestContext, meta),
       );
     });
+```
+
+```ts
+// src/services/auth.service.ts
+export const GlobalRoles = ["product_admin", "super_admin"] as const;
+export type GlobalRole = (typeof GlobalRoles)[number];
+const isGlobalRole = (value: string): value is GlobalRole => (GlobalRoles as readonly string[]).includes(value);
+
+const toActor = (user: User): Actor | null => {
+  if (user.globalRole === null) return { userId: user.id };
+  if (!isGlobalRole(user.globalRole)) return null; // an unknown role fails
+  return { userId: user.id, globalRole: user.globalRole };
+};
+
+const make = Effect.gen(function* () {
+  const userRepo = yield* UserRepo;
+  return {
+    resolveActor: Effect.fn("AuthService.resolveActor")(
+      function* (credential: string) {
+        if (credential === "") return yield* new Unauthorized();
+        const userId = yield* verifyCredential(credential); // JWT verify or session lookup; failures → Unauthorized
+        // the credential proves who it was issued to, not that the account is still live
+        const user = yield* userRepo.findUserById(userId);
+        if (!user || user.lockedAt) return yield* new Unauthorized();
+        const actor = toActor(user);
+        if (!actor) return yield* new Unauthorized();
+        return actor;
+      },
+      Effect.catchTag("DatabaseError", Effect.die),
+    ),
+  };
+});
+
+export class AuthService extends Context.Service<AuthService>()("@app/services/AuthService", { make }) {
+  static readonly layer = Layer.effect(AuthService, AuthService.make);
+}
 ```
 
 ## Package and host
@@ -206,9 +243,8 @@ export const provideRequestContext =
 ```ts
 // src/index.ts
 const InfraLayer = Layer.mergeAll(RepoLayer, QueryLayer, Mailer.layer).pipe(Layer.provide(Database.layer));
-// provideMerge keeps the repos resolveActor needs in the host's runtime; their tags stay unexported
-export const ApiLayer = Layer.mergeAll(OrganizationMemberService.layer, AdminBff.layer).pipe(
-  Layer.provideMerge(InfraLayer),
+export const ApiLayer = Layer.mergeAll(AuthService.layer, OrganizationMemberService.layer, AdminBff.layer).pipe(
+  Layer.provide(InfraLayer),
 );
 
 // HTTP host (Hono)
@@ -232,6 +268,6 @@ app.post("/members", async (c) => {
 
 ## Tests
 
-24. **A use case test provides the service layer with mocked repos (`Layer.mock`) and `CurrentActor` directly. Every error tag in its inferred union has a test that triggers it.**
+24. **A use case test provides the service layer with mocked repos (`Layer.mock`) and `CurrentActorContext` directly. Every error tag in its inferred union has a test that triggers it.**
 25. **Repos and queries are tested against a real, disposable database.** A mock cannot check a join or a filter.
-26. **`resolveActor` has its own tests:** a valid credential gives an actor, and each failure cause gives `Unauthorized`.
+26. **`AuthService.resolveActor` has its own tests:** a valid credential gives an actor, and each failure cause gives `Unauthorized`.
