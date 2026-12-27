@@ -1,14 +1,8 @@
----
-name: write-bs-skills
-description: Create or improve a skill in the bhaaratkrishnan/skills repo from any conversation, then push it.
-disable-model-invocation: true
----
-
-# write-bs-skills
+# Writing a skill
 
 Turn what came up in this conversation into a change to one of the user's own skills, and push it so every machine can pull it.
 
-The repo is https://github.com/bhaaratkrishnan/skills, and its only home on any machine is `~/blueswype/skills`. Skills live in `skills/<name>/`. All work happens in that clone. Copies under `.claude/skills` or `.agents/skills`, global or in a project, are installs of it: edits made there are lost on the next update.
+The repo's only home on any machine is `~/blueswype/skills`. Skills live in `skills/<name>/`. All work happens in that clone. Copies under `.claude/skills` or `.agents/skills`, global or in a project, are installs of it: edits made there are lost on the next update.
 
 ## 1. Get the latest
 
@@ -52,7 +46,7 @@ Use the `writing-for-agents` skill if it is available. Always:
 
 ## 5. Commit and push
 
-Stage only the paths you changed, commit as `<type>(<skill>): <summary>` (for example `feat(project-scaffold): add redis option`), and push. Using this skill is the user's approval to push this change; no need to ask again.
+Stage only the paths you changed, commit as `<type>(<skill>): <summary>` (for example `feat(project-scaffold): add redis option`), and push. The user asking for the change is the approval to push it; no need to ask again.
 
 - **Push rejected because the remote moved**: `git pull --rebase`, repeat step 4, push again. If the rebase conflicts, show the user the conflict. Never force-push.
 - **No push access on this machine**: keep the commit and ask the user to run `gh auth login`, then `gh auth setup-git`.
@@ -61,7 +55,4 @@ Done when `git status --short --branch` no longer shows your commit as ahead of 
 
 ## 6. Report
 
-Tell the user which skill changed, what changed in a sentence or two, and the commit link. Then give the command that brings it to a machine:
-
-- Already installed: `bunx skills@latest update <name>`
-- New: `bunx skills@latest add bhaaratkrishnan/skills --skill <name> -g`
+Tell the user which skill changed, what changed in a sentence or two, and the commit link. Then offer to install or update it here, as in [`SKILL.md`](SKILL.md).
