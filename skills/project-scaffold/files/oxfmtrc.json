@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "ignorePatterns": [
+    ".claude",
+    ".agents",
+    "skills-lock.json",
+    "bun.lock",
+    "**/drizzle/**",
+    "**/dist/**",
+    "**/.output/**",
+    "**/routeTree.gen.ts"
+  ]
+}
