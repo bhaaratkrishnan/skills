@@ -2,12 +2,12 @@
 
 Turn what came up in this conversation into a change to one of the user's own skills, and push it so every machine can pull it.
 
-The repo's only home on any machine is `~/blueswype/skills`. Skills live in `skills/<name>/`. All work happens in that clone. Copies under `.claude/skills` or `.agents/skills`, global or in a project, are installs of it: edits made there are lost on the next update.
+The repo's only home on any machine is `~/bhaaratkrishnan/skills`. Skills live in `skills/<name>/`. All work happens in that clone. Copies under `.claude/skills` or `.agents/skills`, global or in a project, are installs of it: edits made there are lost on the next update.
 
 ## 1. Get the latest
 
 ```sh
-repo=~/blueswype/skills
+repo=~/bhaaratkrishnan/skills
 [ -e "$repo" ] || git clone https://github.com/bhaaratkrishnan/skills.git "$repo"
 git -C "$repo" remote get-url origin
 git -C "$repo" pull --ff-only
@@ -40,9 +40,9 @@ Use the `writing-for-agents` skill if it is available. Always:
 
 ## 4. Check it
 
-- `bunx skills@latest add ~/blueswype/skills --list` shows the skill with its description.
+- `bunx skills@latest add ~/bhaaratkrishnan/skills --list` shows the skill with its description.
 - Every script you changed, or whose inputs you changed, has run successfully in an empty temporary folder.
-- `git -C ~/blueswype/skills diff`, plus any new files, contains only this change and nothing private.
+- `git -C ~/bhaaratkrishnan/skills diff`, plus any new files, contains only this change and nothing private.
 
 ## 5. Commit and push
 
