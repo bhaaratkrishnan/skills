@@ -1,10 +1,10 @@
 ---
-name: bs-skills
+name: bk-skills
 description: Manage the skills in bhaaratkrishnan/skills. List them, install or update them in this project or globally, and create or improve one from any conversation.
 disable-model-invocation: true
 ---
 
-# bs-skills
+# bk-skills
 
 The user's own skills live in https://github.com/bhaaratkrishnan/skills. Take the job from their message:
 

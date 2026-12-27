@@ -4,10 +4,10 @@ My agent skills.
 
 ## Install
 
-Start with `bs-skills` on every machine. From any conversation, `/bs-skills` lists the skills in this repo, installs or updates them, and creates or improves them:
+Start with `bk-skills` on every machine. From any conversation, `/bk-skills` lists the skills in this repo, installs or updates them, and creates or improves them:
 
 ```sh
-bunx skills@latest add bhaaratkrishnan/skills --skill bs-skills -g
+bunx skills@latest add bhaaratkrishnan/skills --skill bk-skills -g
 ```
 
 To start new projects with my standard setup:
@@ -32,7 +32,7 @@ bunx skills@latest update -g
 
 ## Push access
 
-`/bs-skills` pushes to this repo when it changes a skill, so log in to GitHub once per machine:
+`/bk-skills` pushes to this repo when it changes a skill, so log in to GitHub once per machine:
 
 ```sh
 gh auth login
