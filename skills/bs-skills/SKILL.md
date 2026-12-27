@@ -28,9 +28,10 @@ Answer with one table covering every skill in the repo: name, what it does in a 
 
 ## Install
 
-1. **Settle which skills and where.** Match loose names ("the scaffold one") to the list. Take the scope from the user's words: "here" or "this project" is the project, "everywhere" or "this machine" is global. If they gave none, ask.
-2. **Look for a copy already there** in that scope, using the list commands. Installed from this repo: update it instead. Same name from elsewhere, or with no source: it is a different copy that installing would overwrite, so show the user how it differs and ask.
-3. **Install**, from the project root for a project install:
+1. **Settle which skills.** Match loose names ("the scaffold one") to the list.
+2. **Ask where, on every install.** Ask one question that names the skills and offers two choices: this project (show its root path) or the whole machine (every project). If the user's message already named a place, list it first and still ask. Install only after they answer, and only in the place they pick; an answer covers that install alone.
+3. **Look for a copy already there** in that scope, using the list commands. Installed from this repo: update it instead. Same name from elsewhere, or with no source: it is a different copy that installing would overwrite, so show the user how it differs and ask.
+4. **Install**, from the project root for a project install:
 
 ```sh
 bunx skills@latest add bhaaratkrishnan/skills --skill <name> <name> -a universal claude-code -y      # this project
@@ -47,5 +48,7 @@ Tell the user what was installed and where, how to start each one (`/<name>`, or
 bunx skills@latest check --json         # this project; add -g for this machine
 bunx skills@latest update <name> -p -y  # -g instead of -p for this machine
 ```
+
+Update a skill only where it is already installed. If it is in both places and the user named neither, ask which.
 
 Name the skills from this repo: without names, `update` also updates everyone else's. An update can overwrite edits made to the installed copy. `check` marks those as `modified`, but only for project installs; for a global one, compare it with the repo when this conversation edited it. Offer to move such edits into the repo first through [`writing.md`](writing.md).
