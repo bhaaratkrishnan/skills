@@ -17,6 +17,7 @@
    | TanStack Start, its `.env.example` | `createWeb`, and `addLibsqlToStart` with libSQL | API |
    | Root `AGENTS.md`, `CLAUDE.md` | `createAgentDocs` | none |
    | Agent skills | `installSkills` | none |
+   | `migrate` or another command in the compiled app | none, follow [`migrate-command.md`](migrate-command.md) | server or TanStack Start, database |
 
    Another package has the shape of `common`, under its own name. Quote `'@packages/<name>@workspace:*'` in `bun add`: zsh expands `*`.
 4. **Fit it to the project:**

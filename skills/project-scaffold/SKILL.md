@@ -49,4 +49,4 @@ Two commits, adding paths by name:
 1. `chore: scaffold bun monorepo`: `package.json`, `bun.lock`, `tsconfig.json`, `.gitignore`, `.oxfmtrc.json`, `.oxlintrc.json`, `AGENTS.md`, `CLAUDE.md`, `apps`, `packages`.
 2. `chore(skills): install agent skills`: `.agents`, `.claude/skills`, `skills-lock.json`.
 
-Then tell the user how to start: copy `.env.example` to `.env` in the app's folder, and `bun run dev`.
+Then tell the user how to start: copy `.env.example` to `.env` in the app's folder, and `bun run dev`. Mention that the compiled app can also carry its migrations as `./server migrate`, and follow [`migrate-command.md`](migrate-command.md) if they want it.
