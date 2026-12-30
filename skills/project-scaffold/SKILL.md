@@ -1,6 +1,6 @@
 ---
 name: project-scaffold
-description: Bootstrap a new Bun monorepo (apps/ + packages/) with one script, or add a part to an existing one. Covers a Drizzle database package (PostgreSQL, Bun SQLite, or libSQL/Turso), a common utils package, an Effect-based core package, a Hono app package, the standard agent skills, and a choice of apps (Bun server, TanStack Router SPA, or TanStack Start with the API built in; server and Start each build to one AOT binary).
+description: Bootstrap a new Bun monorepo (apps/ + packages/) with one script, or add a part to an existing one. Covers a database package on Drizzle's Effect driver (PostgreSQL, Bun SQLite, or libSQL/Turso), a common utils package, an Effect core package, a Hono app package with validation and error handling, the standard agent skills, and a choice of apps (Bun server, TanStack Router SPA, or TanStack Start with the API built in; server and Start each build to one AOT binary).
 disable-model-invocation: true
 ---
 

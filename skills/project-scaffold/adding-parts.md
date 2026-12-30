@@ -33,9 +33,10 @@
 
 ## Reasons behind the setup
 
-- The database package exports factories and migrators, never a ready-made client. The caller supplies the migrations folder. Drizzle's `schema` option stays out: the v1 rc rejects it.
+- Every database template exports the same names (`DatabaseEnv`, `connectDatabase`, `migrateDatabase`, `Database`, `Transaction`), so `packages/core` is the same for all of them. The caller supplies the migrations folder.
+- `effect` and its `@effect/sql-*` driver are released together. Update both in one `bun add`.
 - `drizzle.config.ts` points at the barrel `src/schema/index.ts`. Given the folder, drizzle-kit loads each table twice, reports duplicates and generates nothing.
-- libSQL uses the default client, whose native package opens `file:` URLs; `/web` takes remote URLs only. A TanStack Start app also lists `libsql` itself, though nothing there imports it. Without that, Nitro bundles it, Bun cannot embed the native file, and the build passes but every page answers 500. A Bun server needs no such entry. `verify` opens no database, so test a compiled app against a `file:` URL after changing any of this.
+- libSQL uses the default client, whose native package opens `file:` URLs; `/web` takes remote URLs only. A TanStack Start app also lists `libsql` itself, though nothing there imports it. Without that, Nitro bundles it, Bun cannot embed the native file, and the build passes but every page answers 500. A Bun server needs no such entry. `verify` opens a database file through `/api/health`, so it catches this.
 - `/api` is set once, in `packages/api`, so URLs match on every host.
 - `.env.example` sits in the app folder because Bun loads `.env` from the folder the script runs in; a root `.env` is ignored by `bun run dev`.
 - The Start `build.ts` needs `aot: true`: without it the embedded client files return 404.

@@ -12,15 +12,16 @@ Later one-off commands go in the same place. Start with at least one migration i
 
 ## Both hosts
 
-1. `bun add '@packages/database@workspace:*'` in the app, unless a package it already uses runs the migrator.
+1. `bun add '@packages/core@workspace:*' effect` in the app.
 2. Embed the SQL in `build.ts`: add `"../../packages/database/drizzle"` to `compile.assets`.
-3. Add `commands.ts`, with the project's own client and variables. Report a failure as one line without the connection string, which can hold a password.
+3. Add `commands.ts`:
 
    ```ts
    import { existsSync } from "node:fs";
    import { dirname, join } from "node:path";
 
-   import { createLibsqlClient, migrateLibsqlClient } from "@packages/database";
+   import { getReason, migrate } from "@packages/core";
+   import { Effect } from "effect";
 
    // Compiled, the folder is embedded; from source it is still in its package.
    const embedded = join(dirname(Bun.main), EMBEDDED);
@@ -28,17 +29,9 @@ Later one-off commands go in the same place. Start with at least one migration i
      ? embedded
      : join(import.meta.dirname, SOURCE);
 
-   const migrate = async () => {
-     const url = process.env.DATABASE_URL;
-     if (!url) throw new Error("DATABASE_URL is not set.");
-     await migrateLibsqlClient(
-       createLibsqlClient(url, process.env.DATABASE_AUTH_TOKEN),
-       migrationsFolder,
-     );
-     return "The database is up to date.";
-   };
-
-   const commands = new Map([["migrate", migrate]]);
+   const commands = new Map([
+     ["migrate", migrate(migrationsFolder).pipe(Effect.as("The database is up to date."))],
+   ]);
 
    /** Runs one command and resolves to the exit code. */
    export const runCommand = async (args: string[]) => {
@@ -47,14 +40,21 @@ Later one-off commands go in the same place. Start with at least one migration i
        console.error("Usage: server [migrate]\n\nWithout a command, starts the server.");
        return 1;
      }
-     try {
-       console.log(await command());
-       return 0;
-     } catch (error) {
-       const { cause, message } = error as Error;
-       console.error(cause instanceof Error ? cause.message : message);
-       return 1;
-     }
+     return Effect.runPromise(
+       command.pipe(
+         Effect.match({
+           onSuccess: (message) => {
+             console.log(message);
+             return 0;
+           },
+           // The reason only: the whole error can hold the connection string.
+           onFailure: (error) => {
+             console.error(getReason(error));
+             return 1;
+           },
+         }),
+       ),
+     );
    };
    ```
 

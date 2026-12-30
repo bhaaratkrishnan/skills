@@ -9,7 +9,7 @@
  * `files/` holds only what no generator can write. Generated files are edited, never replaced,
  * and an edit that no longer fits stops the run.
  */
-import { appendFile, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -24,28 +24,22 @@ const COMMAND_TIMEOUT = 5 * 60_000;
 
 const DATABASES = {
   postgres: {
-    name: "Postgres",
     dialect: "postgresql",
-    deps: ["drizzle-orm@rc", "pg"],
-    devDeps: ["drizzle-kit@rc", "@types/pg"],
+    deps: ["drizzle-orm@rc", "effect@latest", "@effect/sql-pg@latest"],
     env: (project: string) =>
       `DATABASE_URL=postgres://postgres:postgres@localhost:5432/${project}\n`,
     gitignore: [],
   },
   sqlite: {
-    name: "Sqlite",
     dialect: "sqlite",
-    deps: ["drizzle-orm@rc"],
-    devDeps: ["drizzle-kit@rc"],
+    deps: ["drizzle-orm@rc", "effect@latest", "@effect/sql-sqlite-bun@latest"],
     env: () =>
       "# Relative to the working directory; the folder must exist. Containers need a volume there.\nDATABASE_PATH=./app.db\n",
     gitignore: ["*.db", "*.db-shm", "*.db-wal"],
   },
   libsql: {
-    name: "Libsql",
     dialect: "turso",
-    deps: ["drizzle-orm@rc", "@libsql/client"],
-    devDeps: ["drizzle-kit@rc"],
+    deps: ["drizzle-orm@rc", "effect@latest", "@effect/sql-libsql@latest", "@libsql/client"],
     env: () =>
       "# A local file, relative to the working directory, or the URL of a libSQL server or Turso database.\n# Only a remote database needs the token.\nDATABASE_URL=file:./app.db\nDATABASE_AUTH_TOKEN=\n",
     gitignore: ["*.db", "*.db-shm", "*.db-wal"],
@@ -212,7 +206,11 @@ const createPackages = async (dbKey: keyof typeof DATABASES) => {
   await write(join(database, "src/schema/index.ts"), "export {};\n");
   await write(
     join(database, "src/index.ts"),
-    'export * from "./client.ts";\nexport * as schema from "./schema/index.ts";\n',
+    `export * from "./client.ts";
+export * as schema from "./schema/index.ts";
+// The query operators, so that \`packages/core\` does not depend on Drizzle itself. Add more as needed.
+export { and, eq, ne, sql } from "drizzle-orm";
+`,
   );
   await write(
     join(database, "drizzle.config.ts"),
@@ -233,18 +231,27 @@ export default defineConfig({
   });
   const api = await createPackage(
     "api",
-    { dependencies: { "@packages/core": "workspace:*" } },
+    {
+      exports: { ".": "./src/index.ts", "./contract": "./src/contract.ts" },
+      dependencies: { "@packages/core": "workspace:*" },
+    },
     { jsxImportSource: "hono/jsx" },
   );
-  await copy("api.ts", join(api, "src/index.ts"));
-  await copy("api-agents.md", join(api, "AGENTS.md"));
+  await cp(join(files, "core"), join(core, "src"), { recursive: true });
+  if (dbKey === "postgres") {
+    // Drizzle names raw statements differently there.
+    const health = join(core, "src/health/check-health.ts");
+    await write(health, (await read(health)).replace("db.run(", "db.execute("));
+  }
+  await cp(join(files, "api"), join(api, "src"), { recursive: true });
+  await rename(join(api, "src/AGENTS.md"), join(api, "AGENTS.md"));
 
   // One at a time: they all write the same bun.lock.
   await run([bun, "add", "-D", "oxfmt", "oxlint"]);
   await run([bun, "add", ...db.deps], database);
-  await run([bun, "add", "-D", ...db.devDeps], database);
+  await run([bun, "add", "-D", "drizzle-kit@rc"], database);
   await run([bun, "add", "effect@latest"], core);
-  await run([bun, "add", "hono"], api);
+  await run([bun, "add", "hono", "effect@latest", "@hono/standard-validator"], api);
   await run([bun, "add", "-D", "@hono/cli"], api);
 };
 
@@ -354,17 +361,17 @@ const addLibsqlToStart = async (app: string) => {
 };
 
 /** Returns the docs that already existed and were left alone. */
-const createAgentDocs = async (dbName: string, server: boolean, web?: string) => {
+const createAgentDocs = async (server: boolean, web?: string) => {
   const apps = [
     `- \`apps/*\`: hosts. Apps depend on packages, never on each other.`,
     server &&
       "- `apps/server`: Read `apps/server/AGENTS.md` before changing how the server runs or builds.",
     web && `- \`apps/${web}\`: the web app, with its pages and components.`,
   ];
-  const agents = (await read(join(files, "root-agents.md")))
-    .replaceAll("{{apps}}", apps.filter(Boolean).join("\n"))
-    .replaceAll("{{createClient}}", `create${dbName}Client`)
-    .replaceAll("{{migrateClient}}", `migrate${dbName}Client`);
+  const agents = (await read(join(files, "root-agents.md"))).replace(
+    "{{apps}}",
+    apps.filter(Boolean).join("\n"),
+  );
 
   const kept: string[] = [];
   for (const [file, content] of [
@@ -380,6 +387,7 @@ const createAgentDocs = async (dbName: string, server: boolean, web?: string) =>
 const installSkills = async (web: boolean) => {
   const matt = "https://github.com/mattpocock/skills/tree/main/skills";
   const sources = [
+    ["bhaaratkrishnan/skills", "api-code-standards"],
     ["juliusbrussee/caveman", "caveman", "caveman-commit"],
     ["cursor/plugins", "deslop", "thermo-nuclear-code-quality-review"],
     // These two folders are the "Mattpocock Skills" group; the rest of the repo is drafts and one-offs.
@@ -421,7 +429,12 @@ const checkBinary = async (app: string, isWeb: boolean) => {
 
   const child = Bun.spawn([join(dir, "server")], {
     cwd: dir,
-    env: { ...process.env, PORT: String(port) },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: "file:./verify.db",
+      DATABASE_PATH: "./verify.db",
+    },
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -439,6 +452,14 @@ const checkBinary = async (app: string, isWeb: boolean) => {
       body === "Hello Hono!",
       `apps/${app}: /api answered ${api!.status} ${body.slice(0, 200)}`,
     );
+    // Opens a database file, so the native driver is in the binary. PostgreSQL would need a server.
+    const usesFile = !(await read(path("packages/database/drizzle.config.ts"))).includes(
+      "postgresql",
+    );
+    if (usesFile && existsSync(path("packages/core/src/health"))) {
+      const health = await get("/api/health");
+      expect(health.ok, `apps/${app}: /api/health answered ${health.status}`);
+    }
     if (!isWeb) return;
 
     const page = await get("/");
@@ -581,7 +602,7 @@ const scaffold = async () => {
           await cp(join(work, app), path("apps", app), { recursive: true });
         }
         if (dbKey === "libsql" && apps.web === "start") await addLibsqlToStart(webName);
-        kept = await createAgentDocs(db.name, apps.server, web);
+        kept = await createAgentDocs(apps.server, web);
         await run([bun, "install"]);
         await run([bun, "run", "format"]);
       });
