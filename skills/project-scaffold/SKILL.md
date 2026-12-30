@@ -23,7 +23,7 @@ Ask everything in one go, skipping what the user already answered.
 2. **Which database?**
    - **PostgreSQL** (`postgres`).
    - **SQLite, local file** (`sqlite`): Bun's built-in SQLite. For an app on one machine with a disk that persists.
-   - **SQLite, remote** (`libsql`): libSQL, for Turso or a self-hosted libSQL server.
+   - **libSQL** (`libsql`): SQLite that can be a local file, Turso or a self-hosted libSQL server, chosen by `DATABASE_URL`.
 3. **Web app name**, if there is a web app (default `web`).
 
 ## 2. Run the script

@@ -14,7 +14,7 @@
    | API | `createPackages` | core |
    | Server, its `.env.example` | `createServer` | API |
    | TanStack Router | `createWeb` | root |
-   | TanStack Start, its `.env.example` | `createWeb` | API |
+   | TanStack Start, its `.env.example` | `createWeb`, and `addLibsqlToStart` with libSQL | API |
    | Root `AGENTS.md`, `CLAUDE.md` | `createAgentDocs` | none |
    | Agent skills | `installSkills` | none |
 
@@ -34,7 +34,7 @@
 
 - The database package exports factories and migrators, never a ready-made client. The caller supplies the migrations folder. Drizzle's `schema` option stays out: the v1 rc rejects it.
 - `drizzle.config.ts` points at the barrel `src/schema/index.ts`. Given the folder, drizzle-kit loads each table twice, reports duplicates and generates nothing.
-- libSQL uses `drizzle-orm/libsql/web`. The plain entry loads a native module, and a compiled TanStack Start binary then answers every page with 500. `/web` takes remote URLs only, never `file:`.
+- libSQL uses the default client, whose native package opens `file:` URLs; `/web` takes remote URLs only. A TanStack Start app also lists `libsql` itself, though nothing there imports it. Without that, Nitro bundles it, Bun cannot embed the native file, and the build passes but every page answers 500. A Bun server needs no such entry. `verify` opens no database, so test a compiled app against a `file:` URL after changing any of this.
 - `/api` is set once, in `packages/api`, so URLs match on every host.
 - `.env.example` sits in the app folder because Bun loads `.env` from the folder the script runs in; a root `.env` is ignored by `bun run dev`.
 - The Start `build.ts` needs `aot: true`: without it the embedded client files return 404.

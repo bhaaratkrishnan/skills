@@ -47,8 +47,8 @@ const DATABASES = {
     deps: ["drizzle-orm@rc", "@libsql/client"],
     devDeps: ["drizzle-kit@rc"],
     env: () =>
-      "# Local server, no token: docker run --rm -p 8080:8080 ghcr.io/tursodatabase/libsql-server:latest\nDATABASE_URL=http://127.0.0.1:8080\nDATABASE_AUTH_TOKEN=\n",
-    gitignore: [],
+      "# A local file, relative to the working directory, or the URL of a libSQL server or Turso database.\n# Only a remote database needs the token.\nDATABASE_URL=file:./app.db\nDATABASE_AUTH_TOKEN=\n",
+    gitignore: ["*.db", "*.db-shm", "*.db-wal"],
   },
 };
 
@@ -339,6 +339,20 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
   await write(join(app, ".env.example"), `${ENV_HEADER}${env}`);
 };
 
+/** Nitro finds `libsql`, and so leaves its native file for Bun to embed, only if the app lists it. */
+const addLibsqlToStart = async (app: string) => {
+  const client = JSON.parse(
+    await read(path("packages/database/node_modules/@libsql/client/package.json")),
+  );
+  const range = client.dependencies?.libsql;
+  if (!range) {
+    throw new ScaffoldError("@libsql/client no longer depends on libsql; adapt addLibsqlToStart.");
+  }
+  await editJson(path("apps", app, "package.json"), (json) => {
+    json.dependencies.libsql = range;
+  });
+};
+
 /** Returns the docs that already existed and were left alone. */
 const createAgentDocs = async (dbName: string, server: boolean, web?: string) => {
   const apps = [
@@ -566,6 +580,7 @@ const scaffold = async () => {
         )) {
           await cp(join(work, app), path("apps", app), { recursive: true });
         }
+        if (dbKey === "libsql" && apps.web === "start") await addLibsqlToStart(webName);
         kept = await createAgentDocs(db.name, apps.server, web);
         await run([bun, "install"]);
         await run([bun, "run", "format"]);
