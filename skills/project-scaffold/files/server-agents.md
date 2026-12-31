@@ -1,6 +1,6 @@
 # AGENTS.md
 
-The standalone Bun host for `@packages/api`. `src/index.ts` re-exports the Hono app and Bun serves it. Routes and middleware go in `packages/api`; only hosting concerns belong here.
+The standalone Bun host for `@packages/api`. `src/index.ts` checks the environment variables, then re-exports the Hono app, and Bun serves it. Routes and middleware go in `packages/api`; only hosting concerns belong here.
 
 ## Run
 

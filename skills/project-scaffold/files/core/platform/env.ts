@@ -35,3 +35,11 @@ export class Env extends Context.Service<Env, typeof EnvSchema.Type>()("Env", {
 }) {
   static readonly layer = Layer.effect(Env, Env.make);
 }
+
+/** Why the server must not start, or undefined when every variable is fine. Hosts call it first. */
+export const findEnvError = () =>
+  Effect.runPromise(
+    Env.make.pipe(
+      Effect.match({ onSuccess: () => undefined, onFailure: ({ message }) => message }),
+    ),
+  );

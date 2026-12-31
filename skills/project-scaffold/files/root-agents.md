@@ -27,7 +27,7 @@ One folder per feature, such as `organizations/`, plus `platform/` (`env.ts`, th
 
 ## Environment variables
 
-`Env` in `packages/core/src/platform/env.ts` checks all of them together, once, when the first operation runs. Operations read them with `yield* Env`, never from `process.env`. Each app lists its variables in its own `.env.example`; add new ones there and in `env.ts`. The real values go in `.env` in the same folder: Bun loads it from the app's folder, not the repo root. Compiled binaries load no `.env`, so the host sets the variables.
+`Env` in `packages/core/src/platform/env.ts` checks all of them together before the server opens, and the server exits if any is missing or invalid. Operations read them with `yield* Env`, never from `process.env`. Each app lists its variables in its own `.env.example`; add new ones there and in `env.ts`. The real values go in `.env` in the same folder: Bun loads it from the app's folder, not the repo root. Compiled binaries load no `.env`, so the host sets the variables.
 
 ## Before you finish
 

@@ -12,7 +12,7 @@ Later one-off commands go in the same place. Start with at least one migration i
 
 ## Both hosts
 
-1. `bun add '@packages/core@workspace:*' effect` in the app.
+1. `bun add effect` in the app, and `'@packages/core@workspace:*'` if it is not there yet.
 2. Embed the SQL in `build.ts`: add `"../../packages/database/drizzle"` to `compile.assets`.
 3. Add `commands.ts`:
 
@@ -58,23 +58,25 @@ Later one-off commands go in the same place. Start with at least one migration i
    };
    ```
 
-4. Run it before the server opens, as below for each host.
+4. Run it before the environment check, as below for each host: `migrate` needs only the database variables.
 5. Add the script `"migrate": "bun <file> migrate"`, where `<file>` is the one from step 4. `dev` applies no migrations, so developers run this after pulling new ones.
 
 ## TanStack Start: a Nitro plugin
 
 Files sit beside `build.ts`. `EMBEDDED` is `"../drizzle"`, `SOURCE` is `"../../packages/database/drizzle"`.
 
-`startup.ts`, registered in `vite.config.ts` with `nitro({ plugins: ["./startup.ts"], ... })`:
+`startup.ts`, registered in `vite.config.ts` with `nitro({ plugins: ["./startup.ts"], ... })`, already checks the environment. Run the command first:
 
 ```ts
 // Nitro runs this before the server accepts requests, so a command exits without opening it.
-const args = Bun.argv.slice(2);
-
 // In development the arguments are Vite's.
-if (!import.meta.dev && args.length > 0) {
-  const { runCommand } = await import("./commands.ts");
-  process.exit(await runCommand(args));
+if (!import.meta.dev) {
+  const args = Bun.argv.slice(2);
+  if (args.length > 0) {
+    const { runCommand } = await import("./commands.ts");
+    process.exit(await runCommand(args));
+  }
+  // The environment check stays here.
 }
 
 // Nitro expects a plugin function.
@@ -97,6 +99,8 @@ if (args.length > 0) {
   process.exit(await runCommand(args));
 }
 
+// The environment check stays here.
+
 export { default } from "@packages/api";
 ```
 
@@ -106,4 +110,4 @@ Several instances starting together would migrate at once, and some fail with `d
 
 ## Check
 
-Copy `dist/server` to an empty folder, so nothing comes from `node_modules`, and run it there: `migrate` on a new database, `migrate` again, a typo, then no command. In a test that builds the app first, set `NODE_ENV=production`: `bun test` sets `test`, and every page of that build answers 500.
+Copy `dist/server` to an empty folder, so nothing comes from `node_modules`, and run it there: `migrate` on a new database, `migrate` again, a typo, then no command, with and without the variables. In a test that builds the app first, set `NODE_ENV=production`: `bun test` sets `test`, and every page of that build answers 500.

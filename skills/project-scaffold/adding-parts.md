@@ -28,7 +28,7 @@
    - Adding a web app: also make the React edits to `.oxlintrc.json` in `createRoot`, add its `dev:<name>` and `build:<name>` scripts, and install `react-doctor` if the project has the standard agent skills.
    - Update the root `AGENTS.md` when it lists apps or packages.
    - Existing files get only the edits the new part needs.
-5. **Verify.** Format only the files you added or edited. Everything that passed in the baseline still passes, and lint, `bun check` and the builds pass for the new part. While `/api` still answers `Hello Hono!`, `bun <skill folder>/scaffold.ts verify` covers all of it, including running the binaries.
+5. **Verify.** Format only the files you added or edited. Everything that passed in the baseline still passes, and lint, `bun check` and the builds pass for the new part. While `/api` still answers `Hello Hono!`, `bun <skill folder>/scaffold.ts verify` covers all of it, including running the binaries. A server exits when a variable is missing, so set any that the project has added before running it.
 6. **Commit** as `feat(<part>): ...`, staging only the paths you touched.
 
 ## Reasons behind the setup

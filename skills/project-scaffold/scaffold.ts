@@ -276,8 +276,9 @@ const createServer = async (work: string, env: string) => {
     delete json.dependencies.hono;
     delete json.devDependencies?.["@hono/cli"];
     json.dependencies["@packages/api"] = "workspace:*";
+    json.dependencies["@packages/core"] = "workspace:*";
   });
-  await write(join(app, "src/index.ts"), 'export { default } from "@packages/api";\n');
+  await copy("server-index.ts", join(app, "src/index.ts"));
   await write(
     join(app, "tsconfig.json"),
     JSON.stringify({ extends: "../../tsconfig.json", include: ["src", "build.ts"] }, null, 2),
@@ -321,7 +322,11 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
     // `--bun` makes Bun.* available to the API code.
     json.scripts.dev = "bun --bun vite dev --port 3001";
     json.scripts.build = "bun --bun vite build && bun run build.ts";
-    json.dependencies = { "@packages/api": "workspace:*", ...json.dependencies };
+    json.dependencies = {
+      "@packages/api": "workspace:*",
+      "@packages/core": "workspace:*",
+      ...json.dependencies,
+    };
   });
   await copy("vite-env.d.ts", join(app, "src/vite-env.d.ts"));
   if (kind === "router") return;
@@ -334,7 +339,8 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
       `Expected one nitro({ ... }) call in the generated vite.config.ts, found ${calls.length}; adapt createWeb.`,
     );
   }
-  const options = 'preset: "bun", compressPublicAssets: { gzip: true, brotli: true }';
+  const options =
+    'preset: "bun", plugins: ["./startup.ts"], compressPublicAssets: { gzip: true, brotli: true }';
   await write(
     config,
     source.replace(/\bnitro\(\s*([{)])/, (_, next) =>
@@ -342,6 +348,7 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
     ),
   );
   await copy("build-start.ts", join(app, "build.ts"));
+  await copy("start-startup.ts", join(app, "startup.ts"));
   await copy("start-api-route.ts", join(app, "src/routes/api/$.ts"));
   await write(join(app, ".env.example"), `${ENV_HEADER}${env}`);
 };
@@ -419,13 +426,30 @@ const expect = (condition: unknown, message: string) => {
   if (!condition) throw new ScaffoldError(message);
 };
 
+/** The compiled binary must exit, and name the variable, when the database variable is empty. */
+const checkMissingVariable = async (dir: string, app: string) => {
+  const child = Bun.spawn([join(dir, "server")], {
+    cwd: dir,
+    env: { ...process.env, PORT: "0", DATABASE_URL: "", DATABASE_PATH: "" },
+    stdout: "ignore",
+    stderr: "pipe",
+    timeout: 10_000,
+  });
+  const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect(
+    code === 1 && /DATABASE_(URL|PATH)/.test(stderr),
+    `apps/${app}/dist/server did not refuse to start without its database variable: exit ${code}\n${stderr.slice(0, 500)}`,
+  );
+};
+
 /** Runs the compiled binary from an empty folder, as on a machine with nothing else installed. */
 const checkBinary = async (app: string, isWeb: boolean) => {
   const dir = await mkdtemp(join(tmpdir(), "scaffold-run-"));
   await cp(path("apps", app, "dist/server"), join(dir, "server"));
   const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-  const { port } = probe;
+  const port = probe.port!;
   await probe.stop(true);
+  const log = join(dir, "server.log");
 
   const child = Bun.spawn([join(dir, "server")], {
     cwd: dir,
@@ -436,7 +460,7 @@ const checkBinary = async (app: string, isWeb: boolean) => {
       DATABASE_PATH: "./verify.db",
     },
     stdout: "ignore",
-    stderr: "ignore",
+    stderr: Bun.file(log),
   });
   const get = (url: string, init?: RequestInit) =>
     fetch(new URL(url, `http://localhost:${port}`), { ...init, signal: AbortSignal.timeout(5000) });
@@ -446,7 +470,10 @@ const checkBinary = async (app: string, isWeb: boolean) => {
       api = await get("/api").catch(() => undefined);
       if (!api) await Bun.sleep(100);
     }
-    expect(api, `apps/${app}/dist/server did not start listening on PORT=${port}`);
+    expect(
+      api,
+      `apps/${app}/dist/server did not start listening on PORT=${port}\n${(await read(log)).slice(0, 500)}`,
+    );
     const body = await api!.text();
     expect(
       body === "Hello Hono!",
@@ -459,6 +486,9 @@ const checkBinary = async (app: string, isWeb: boolean) => {
     if (usesFile && existsSync(path("packages/core/src/health"))) {
       const health = await get("/api/health");
       expect(health.ok, `apps/${app}: /api/health answered ${health.status}`);
+    }
+    if (existsSync(path("packages/core/src/platform/env.ts"))) {
+      await checkMissingVariable(dir, app);
     }
     if (!isWeb) return;
 
