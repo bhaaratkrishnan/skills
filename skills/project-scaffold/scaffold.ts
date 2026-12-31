@@ -158,7 +158,7 @@ const createRoot = async (
       format: "oxfmt",
       "format:check": "oxfmt --check",
       lint: "oxlint",
-      test: "bun test",
+      test: "bun test --pass-with-no-tests",
     },
   }));
 
@@ -171,6 +171,13 @@ const createRoot = async (
       json.ignorePatterns.push("**/.output/**", "**/routeTree.gen.ts");
     });
   }
+};
+
+/** Checks every pull request, with the Bun version that made the project. */
+const createCi = async () => {
+  const workflow = path(".github/workflows/ci.yml");
+  if (existsSync(workflow)) return;
+  await write(workflow, (await read(join(files, "ci.yml"))).replace("{{bun}}", Bun.version));
 };
 
 const createPackages = async (dbKey: keyof typeof DATABASES) => {
@@ -206,10 +213,16 @@ const createPackages = async (dbKey: keyof typeof DATABASES) => {
   await write(join(database, "src/schema/index.ts"), "export {};\n");
   await write(
     join(database, "src/index.ts"),
-    `export * from "./client.ts";
+    `import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors";
+import type { SqlError } from "effect/sql/SqlError";
+
+export * from "./client.ts";
 export * as schema from "./schema/index.ts";
 // The query operators, so that \`packages/core\` does not depend on Drizzle itself. Add more as needed.
 export { and, eq, ne, sql } from "drizzle-orm";
+
+/** What a query or transaction fails with when the database itself fails. */
+export type DatabaseError = EffectDrizzleQueryError | SqlError;
 `,
   );
   await write(
@@ -633,6 +646,7 @@ const scaffold = async () => {
         }
         if (dbKey === "libsql" && apps.web === "start") await addLibsqlToStart(webName);
         kept = await createAgentDocs(apps.server, web);
+        await createCi();
         await run([bun, "install"]);
         await run([bun, "run", "format"]);
       });

@@ -16,6 +16,7 @@
    | TanStack Router | `createWeb` | root |
    | TanStack Start, its `.env.example` | `createWeb`, and `addLibsqlToStart` with libSQL | API |
    | Root `AGENTS.md`, `CLAUDE.md` | `createAgentDocs` | none |
+   | CI on pull requests | `createCi` | root |
    | Agent skills | `installSkills` | none |
    | `migrate` or another command in the compiled app | none, follow [`migrate-command.md`](migrate-command.md) | server or TanStack Start, database |
 

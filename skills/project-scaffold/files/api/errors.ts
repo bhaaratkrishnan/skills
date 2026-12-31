@@ -1,4 +1,4 @@
-import type { App, Env } from "@packages/core";
+import type { App, DatabaseError, Env } from "@packages/core";
 import { Effect } from "effect";
 import type { Context } from "hono";
 
@@ -26,18 +26,13 @@ interface DomainError {
   readonly message: string;
 }
 
-/** An error no client can fix. It reaches `onError`, which logs it and answers a plain 500. */
-interface UnexpectedError {
-  readonly _tag: "EffectDrizzleQueryError" | "SqlError";
-}
-
 /**
  * Runs an operation, and answers its success with `onSuccess` and its failure with the envelope.
  * An operation with an error that has no status, or a code missing from `ErrorCode`, does not compile.
  */
 export const respond = async <A>(
   c: Context,
-  operation: Effect.Effect<A, DomainError | UnexpectedError, App | Env>,
+  operation: Effect.Effect<A, DomainError | DatabaseError, App | Env>,
   onSuccess: (value: A) => Response | Promise<Response>,
 ) => {
   const result = await runOperation(
@@ -51,5 +46,6 @@ export const respond = async <A>(
   if (result.ok) return onSuccess(result.value);
   const { error } = result;
   if ("status" in error) return errorResponse(c, error.status, error.code, error.message);
+  // No client can fix this. `onError` logs it and answers a plain 500.
   throw error;
 };

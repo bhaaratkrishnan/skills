@@ -1,6 +1,6 @@
 ---
 name: project-scaffold
-description: Bootstrap a new Bun monorepo (apps/ + packages/) with one script, or add a part to an existing one. Covers a database package on Drizzle's Effect driver (PostgreSQL, Bun SQLite, or libSQL/Turso), a common utils package, an Effect core package, a Hono app package with validation and error handling, the standard agent skills, and a choice of apps (Bun server, TanStack Router SPA, or TanStack Start with the API built in; server and Start each build to one AOT binary).
+description: Bootstrap a new Bun monorepo (apps/ + packages/) with one script, or add a part to an existing one. Covers a database package on Drizzle's Effect driver (PostgreSQL, Bun SQLite, or libSQL/Turso), a common utils package, an Effect core package, a Hono app package with validation and error handling, a CI workflow for pull requests, the standard agent skills, and a choice of apps (Bun server, TanStack Router SPA, or TanStack Start with the API built in; server and Start each build to one AOT binary).
 disable-model-invocation: true
 ---
 
@@ -46,7 +46,7 @@ If it fails, the output names the step and the error:
 
 Two commits, adding paths by name:
 
-1. `chore: scaffold bun monorepo`: `package.json`, `bun.lock`, `tsconfig.json`, `.gitignore`, `.oxfmtrc.json`, `.oxlintrc.json`, `AGENTS.md`, `CLAUDE.md`, `apps`, `packages`.
+1. `chore: scaffold bun monorepo`: `package.json`, `bun.lock`, `tsconfig.json`, `.gitignore`, `.oxfmtrc.json`, `.oxlintrc.json`, `AGENTS.md`, `CLAUDE.md`, `.github`, `apps`, `packages`.
 2. `chore(skills): install agent skills`: `.agents`, `.claude/skills`, `skills-lock.json`.
 
 Then tell the user how to start: copy `.env.example` to `.env` in the app's folder, and `bun run dev`. Mention that the compiled app can also carry its migrations as `./server migrate`, and follow [`migrate-command.md`](migrate-command.md) if they want it.

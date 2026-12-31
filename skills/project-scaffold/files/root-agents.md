@@ -31,4 +31,4 @@ One folder per feature, such as `organizations/`, plus `platform/` (`env.ts`, th
 
 ## Before you finish
 
-Run `bun run format`, `bun run lint` and `bun run typecheck`, plus `bun run test` if there are tests. All must pass.
+Run `bun run format`, `bun run lint`, `bun run typecheck` and `bun run test`. All must pass. CI runs them on every pull request, and builds the apps.
