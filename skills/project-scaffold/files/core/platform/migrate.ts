@@ -1,11 +1,10 @@
 import { connectDatabase, migrateDatabase } from "@packages/database";
 import { Effect } from "effect";
 
-import { readEnv } from "./config.ts";
+import { databaseEnv } from "./env.ts";
 
 /** Applies the committed migrations that the database does not have yet. */
 export const migrate = Effect.fn("migrate")(function* (migrationsFolder: string) {
-  const env = yield* readEnv;
-  const db = yield* connectDatabase(env);
+  const db = yield* connectDatabase(yield* databaseEnv);
   yield* migrateDatabase(db, migrationsFolder);
 }, Effect.scoped);

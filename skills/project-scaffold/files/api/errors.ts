@@ -1,4 +1,4 @@
-import type { App } from "@packages/core";
+import type { App, Env } from "@packages/core";
 import { Effect } from "effect";
 import type { Context } from "hono";
 
@@ -37,7 +37,7 @@ interface UnexpectedError {
  */
 export const respond = async <A>(
   c: Context,
-  operation: Effect.Effect<A, DomainError | UnexpectedError, App>,
+  operation: Effect.Effect<A, DomainError | UnexpectedError, App | Env>,
   onSuccess: (value: A) => Response | Promise<Response>,
 ) => {
   const result = await runOperation(

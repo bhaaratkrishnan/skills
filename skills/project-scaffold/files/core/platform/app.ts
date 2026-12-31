@@ -1,15 +1,15 @@
 import { connectDatabase, type Database } from "@packages/database";
 import { Context, Effect, Layer } from "effect";
 
-import { readEnv } from "./config.ts";
+import { Env } from "./env.ts";
 
-/** What every operation can use. Add the settings that operations need. */
+/** What every operation can use: the open database. Its settings are in `Env`. */
 export class App extends Context.Service<App, { db: Database }>()("App") {}
 
+/** Provides `App` and `Env`. */
 export const AppLayer = Layer.effect(
   App,
   Effect.gen(function* () {
-    const env = yield* readEnv;
-    return { db: yield* connectDatabase(env) };
+    return { db: yield* connectDatabase(yield* Env) };
   }),
-);
+).pipe(Layer.provideMerge(Env.layer));
