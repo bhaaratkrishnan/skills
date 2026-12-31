@@ -99,6 +99,12 @@ In code, `const { user: currentUser } = yield* CurrentUser` and a `targetUserId`
 22. Test through HTTP with a real, disposable database: each error's status and code, and what was stored. For rule 18, send the same request several times at once.
 23. A form that checks input itself, with a library such as Valibot, takes its limits and patterns from the file the server's schema uses, and a test runs both on the same inputs and compares the results, messages included.
 
+## Checks
+
+24. Lint with type-aware rules, and with `effect-tsgo` (`@effect/tsgo`), the Effect team's checker; run both in CI. An effect that is never yielded compiles and does nothing, so a forgotten `yield*` on a permission check lets everyone through. Only the Effect checker sees it. A promise nobody awaits fails as quietly, and the type-aware rules catch it.
+25. Narrow a value (`in`, `typeof`, a schema) instead of casting it. Where a library gives `any`, write the type at that line: a route helper takes `Context<Env>`, since `c.get()` on a bare `Context` is `any`.
+26. Answer a finding by fixing the code. Where a rule is wrong, turn it off as narrowly as it is wrong, one line or the whole project, with the reason beside it.
+
 ## Example
 
 ```ts
@@ -140,7 +146,9 @@ export const createOrganization = Effect.fn("createOrganization")(function* ({
         .values({ name, slug })
         .onConflictDoNothing({ target: schema.organizations.slug })
         .returning();
-      if (!organization) return yield* new SlugTaken({ message: "This slug is already in use." });
+      if (!organization) {
+        return yield* new SlugTaken({ message: "This slug is already in use." });
+      }
       yield* tx
         .insert(schema.organizationMemberships)
         .values({ organizationId: organization.id, userId: currentUser.id, role: "owner" });
