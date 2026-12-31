@@ -68,6 +68,20 @@ const editJson = async (file: string, edit: (json: Json) => Json | void) => {
   await write(file, `${JSON.stringify(edit(json) ?? json, null, 2)}\n`);
 };
 
+/** For generated files with comments, which `editJson` cannot read. */
+const replaceIn = async (file: string, from: string, to: string) => {
+  const source = await read(file);
+  if (!source.includes(from)) {
+    throw new ScaffoldError(`${file} no longer contains \`${from}\`; adapt the edit to it.`);
+  }
+  await write(file, source.replace(from, () => to));
+};
+
+/** The script of a workspace that uses Effect. Errors and warnings fail it. */
+const lintEffect = {
+  "lint:effect": "effect-tsgo diagnostics --project tsconfig.json --format text --strict",
+};
+
 const step = async <T>(label: string, work: () => Promise<T>): Promise<T> => {
   const start = performance.now();
   try {
@@ -157,20 +171,34 @@ const createRoot = async (
         : {}),
       format: "oxfmt",
       "format:check": "oxfmt --check",
-      lint: "oxlint",
+      lint: "oxlint && bun run lint:effect",
+      "lint:effect": "bun run --filter '*' lint:effect",
       test: "bun test --pass-with-no-tests",
     },
   }));
 
   await copy("oxfmtrc.json", path(".oxfmtrc.json"));
-  await copy("oxlintrc.json", path(".oxlintrc.json"));
-  if (web) {
-    await editJson(path(".oxlintrc.json"), (json) => {
-      json.plugins.push("react");
-      json.rules = { ...json.rules, "react/rules-of-hooks": "error" };
-      json.ignorePatterns.push("**/.output/**", "**/routeTree.gen.ts");
-    });
-  }
+  await copy("oxlint.config.ts", path("oxlint.config.ts"));
+  const options = '"compilerOptions": {';
+  await replaceIn(path("tsconfig.json"), options, `${options}${effectPlugin(db)}`);
+};
+
+/** Settings of the Effect checker, which every workspace gets by extending the root tsconfig. */
+const effectPlugin = ({ deps }: { deps: string[] }) => {
+  const driver = deps.find((dep) => dep.startsWith("@effect/sql-"))!.replace("@latest", "");
+  return `
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        // Drizzle's Effect driver is built on these.
+        "allowedUnstableApis": ["${driver}", "effect/reactivity", "effect/sql"],
+        "diagnosticSeverity": {
+          // Our errors are told apart by their tag, so they need no brand as well.
+          "schemaClassMissingBrand": "off"
+        }
+      }
+    ],
+`;
 };
 
 /** Checks every pull request, with the Bun version that made the project. */
@@ -207,7 +235,7 @@ const createPackages = async (dbKey: keyof typeof DATABASES) => {
   };
 
   const database = await createPackage("database", {
-    scripts: { generate: "drizzle-kit generate" },
+    scripts: { generate: "drizzle-kit generate", ...lintEffect },
   });
   await copy(`database/${dbKey}.ts`, join(database, "src/client.ts"));
   await write(join(database, "src/schema/index.ts"), "export {};\n");
@@ -240,12 +268,14 @@ export default defineConfig({
 
   await createPackage("common");
   const core = await createPackage("core", {
+    scripts: lintEffect,
     dependencies: { "@packages/database": "workspace:*" },
   });
   const api = await createPackage(
     "api",
     {
       exports: { ".": "./src/index.ts", "./contract": "./src/contract.ts" },
+      scripts: lintEffect,
       dependencies: { "@packages/core": "workspace:*" },
     },
     { jsxImportSource: "hono/jsx" },
@@ -260,7 +290,9 @@ export default defineConfig({
   await rename(join(api, "src/AGENTS.md"), join(api, "AGENTS.md"));
 
   // One at a time: they all write the same bun.lock.
-  await run([bun, "add", "-D", "oxfmt", "oxlint"]);
+  await run([bun, "add", "-D", "oxfmt", "oxlint", "@cloudflare/oxlint-config", "tsrs"]);
+  // Exact: each release supports only certain TypeScript versions.
+  await run([bun, "add", "-D", "--exact", "@effect/tsgo@latest"]);
   await run([bun, "add", ...db.deps], database);
   await run([bun, "add", "-D", "drizzle-kit@rc"], database);
   await run([bun, "add", "effect@latest"], core);
@@ -286,6 +318,7 @@ const createServer = async (work: string, env: string) => {
     }
     json.name = "@apps/server";
     json.scripts.build = "bun run build.ts";
+    Object.assign(json.scripts, lintEffect);
     delete json.dependencies.hono;
     delete json.devDependencies?.["@hono/cli"];
     json.dependencies["@packages/api"] = "workspace:*";
@@ -327,6 +360,8 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
 
   await editJson(join(app, "package.json"), (json) => {
     json.name = `@apps/${name}`;
+    // The generator lags behind. The root's version is the one the Effect checker supports.
+    delete json.devDependencies?.typescript;
     // The server owns port 3000.
     if (kind === "router") {
       json.scripts.dev = "vite dev --port 3001";
@@ -335,14 +370,24 @@ const createWeb = async (work: string, kind: "router" | "start", name: string, e
     // `--bun` makes Bun.* available to the API code.
     json.scripts.dev = "bun --bun vite dev --port 3001";
     json.scripts.build = "bun --bun vite build && bun run build.ts";
+    Object.assign(json.scripts, lintEffect);
     json.dependencies = {
       "@packages/api": "workspace:*",
       "@packages/core": "workspace:*",
       ...json.dependencies,
     };
   });
+  // With the root's strictness, so that lint and `bun check` agree about this app.
+  await replaceIn(join(app, "tsconfig.json"), "{", '{\n  "extends": "../../tsconfig.json",');
   await copy("vite-env.d.ts", join(app, "src/vite-env.d.ts"));
-  if (kind === "router") return;
+  if (kind === "router") {
+    await replaceIn(
+      join(app, "src/main.tsx"),
+      "document.getElementById('app')!",
+      "document.getElementById('app')\n\nif (!rootElement) {\n  throw new Error('index.html has no #app element.')\n}",
+    );
+    return;
+  }
 
   const config = join(app, "vite.config.ts");
   const source = await read(config);
@@ -538,13 +583,13 @@ const verify = async () => {
   const apps = await readdir(path("apps"));
   await all([
     step("format check", () => run([bun, "run", "format:check"])),
-    step("lint", () => run([bun, "run", "lint"])),
     ...apps.map((app) =>
       step(`build apps/${app}`, () => run([bun, "run", "build"], path("apps", app))),
     ),
   ]);
   // After the builds: they generate routeTree.gen.ts, which the types need.
   await step("type check", () => run([bun, "check"]));
+  await step("lint", () => run([bun, "run", "lint"]));
   await all(
     apps.map((app) =>
       existsSync(path("apps", app, "build.ts"))
@@ -599,7 +644,7 @@ const scaffold = async () => {
     "tsconfig.json",
     "index.ts",
     ".oxfmtrc.json",
-    ".oxlintrc.json",
+    "oxlint.config.ts",
     "apps",
     "packages",
   ].filter((file) => existsSync(path(file)));
@@ -648,6 +693,8 @@ const scaffold = async () => {
         kept = await createAgentDocs(apps.server, web);
         await createCi();
         await run([bun, "install"]);
+        // The generators' own code, in our style. What cannot be fixed shows in the lint check.
+        await run([bun, "x", "oxlint", "--fix", "--quiet"]).catch(() => undefined);
         await run([bun, "run", "format"]);
       });
       await verify();

@@ -29,6 +29,12 @@ One folder per feature, such as `organizations/`, plus `platform/` (`env.ts`, th
 
 `Env` in `packages/core/src/platform/env.ts` checks all of them together before the server opens, and the server exits if any is missing or invalid. Operations read them with `yield* Env`, never from `process.env`. Each app lists its variables in its own `.env.example`; add new ones there and in `env.ts`. The real values go in `.env` in the same folder: Bun loads it from the app's folder, not the repo root. Compiled binaries load no `.env`, so the host sets the variables.
 
+## Lint
+
+`bun run lint` runs Oxlint, then `lint:effect` in each workspace that uses Effect, which finds mistakes such as an effect that is never yielded. Give a new workspace that uses Effect the same script, and a tsconfig that extends the root's, which holds the settings.
+
+Fix a finding in the code first. When a rule is wrong for one line, disable it there and say why; when it is wrong for the project, turn it off in `oxlint.config.ts` with the reason.
+
 ## Before you finish
 
 Run `bun run format`, `bun run lint`, `bun run typecheck` and `bun run test`. All must pass. CI runs them on every pull request, and builds the apps.

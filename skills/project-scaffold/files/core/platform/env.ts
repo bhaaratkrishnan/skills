@@ -16,10 +16,14 @@ const parseVariables = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) 
   Effect.suspend(() => {
     // An empty variable counts as unset, as in a copied `.env.example`.
     const variables = Object.entries(process.env).filter(([, value]) => value?.trim());
-    return Schema.decodeUnknownEffect(schema, { errors: "all" })(Object.fromEntries(variables));
+    return Schema.decodeEffect(schema, { errors: "all" })(Object.fromEntries(variables));
   }).pipe(
     Effect.mapError(({ issue }) => {
-      const names = new Set(formatIssue(issue).issues.map(({ path }) => String(path?.[0])));
+      const names = new Set(
+        formatIssue(issue).issues.map(({ path: [name] = [] }) =>
+          String(typeof name === "object" ? name.key : name),
+        ),
+      );
       return new ConfigurationError({
         message: `Missing or invalid environment variables: ${[...names].join(", ")}. See .env.example.`,
       });

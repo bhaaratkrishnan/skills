@@ -34,8 +34,9 @@ Later one-off commands go in the same place. Start with at least one migration i
    ]);
 
    /** Runs one command and resolves to the exit code. */
-   export const runCommand = async (args: string[]) => {
-     const command = args.length === 1 ? commands.get(args[0]!) : undefined;
+   export const runCommand = async (args: Array<string>) => {
+     const [name = "", ...rest] = args;
+     const command = rest.length === 0 ? commands.get(name) : undefined;
      if (!command) {
        console.error("Usage: server [migrate]\n\nWithout a command, starts the server.");
        return 1;

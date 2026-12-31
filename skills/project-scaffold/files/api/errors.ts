@@ -43,9 +43,13 @@ export const respond = async <A>(
       }),
     ),
   );
-  if (result.ok) return onSuccess(result.value);
+  if (result.ok) {
+    return onSuccess(result.value);
+  }
   const { error } = result;
-  if ("status" in error) return errorResponse(c, error.status, error.code, error.message);
+  if ("status" in error) {
+    return errorResponse(c, error.status, error.code, error.message);
+  }
   // No client can fix this. `onError` logs it and answers a plain 500.
   throw error;
 };

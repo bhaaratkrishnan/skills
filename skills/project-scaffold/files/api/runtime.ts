@@ -1,5 +1,7 @@
-import { type App, AppLayer, type Env } from "@packages/core";
-import { type Effect, ManagedRuntime } from "effect";
+import { AppLayer } from "@packages/core";
+import type { App, Env } from "@packages/core";
+import { ManagedRuntime } from "effect";
+import type { Effect } from "effect";
 
 let runtime = ManagedRuntime.make(AppLayer);
 
@@ -12,7 +14,9 @@ export const runOperation = async <A, E>(operation: Effect.Effect<A, E, App | En
   try {
     await current.context();
   } catch (error) {
-    if (runtime === current) runtime = ManagedRuntime.make(AppLayer);
+    if (runtime === current) {
+      runtime = ManagedRuntime.make(AppLayer);
+    }
     throw error;
   }
   return current.runPromise(operation);

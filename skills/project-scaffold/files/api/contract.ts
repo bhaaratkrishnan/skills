@@ -10,5 +10,5 @@ export interface ErrorEnvelope {
 
 /** `details` of a `validation_failed` error: messages per request field. */
 export interface ValidationDetails {
-  fields: Record<string, string[]>;
+  fields: Record<string, Array<string>>;
 }

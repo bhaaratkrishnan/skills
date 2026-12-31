@@ -1,4 +1,5 @@
-import { connectDatabase, type Database } from "@packages/database";
+import { connectDatabase } from "@packages/database";
+import type { Database } from "@packages/database";
 import { Context, Effect, Layer } from "effect";
 
 import { Env } from "./env.ts";
