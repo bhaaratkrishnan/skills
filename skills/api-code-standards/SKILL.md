@@ -70,14 +70,14 @@ In code, `const { user: currentUser } = yield* CurrentUser` and a `targetUserId`
 
 ## Input
 
-7. Describe input with an Effect Schema, with a message on each check. The route runs it (`Schema.toStandardSchemaV1` fits Hono's `sValidator`), and the operation takes the checked type. Hand-written checks and `unknown` parameters belong to neither. Clients get the request type from the same schema, `typeof NewOrganization.Encoded`, through `import type` so that no Effect code reaches the browser.
-8. Brand fields that have rules (`Schema.brand("Slug")`), so passing unchecked input does not compile.
+7. Describe input with an Effect Schema, with a message on each check. The route runs it (`Schema.toStandardSchemaV1` fits Hono's `sValidator`), and the operation takes the checked type. IDs in the path are input too, checked the same way. Hand-written checks and `unknown` parameters belong to neither. Clients get the request type from the same schema, `typeof NewOrganization.Encoded`, through `import type` so that no Effect code reaches the browser.
+8. Brand fields that have rules (`Schema.brand("Slug")`), and every ID (`UserId`, `OrganizationId`), so that unchecked input, or one kind of ID in place of another, does not compile.
 9. Rules that need the database, such as a taken slug or the user's role, stay in the operation.
 10. Check environment variables the same way: one schema, once, at startup, decoded with `errors: "all"` so that every problem shows together. Report names, never values. Keep the result in an `Env` service: operations read `yield* Env`, routes read it from the request context, and only `env.ts` touches `process.env`. Type secrets as `Redacted`. A command that needs fewer variables, such as `migrate`, checks only those.
 
 ## Errors
 
-11. Fail with `return yield* new SlugTaken(…)`. Each failure a client can act on is its own `Schema.TaggedError` with a literal `status` and `code`. Type the route helper so that an error without them does not compile.
+11. Fail with `return yield* new SlugTaken(…)`. Each failure a client can act on is its own `Schema.TaggedError` with a literal `status` and `code`. Type the route helper so that an error without them does not compile, and answer every route through it: an operation run any other way skips that check.
 12. Let database errors flow through the operation's type. The HTTP layer logs the message and the innermost reason, and answers a plain 500. Log neither the whole error object nor query parameters: they can hold secrets.
 13. Something hidden from a user fails exactly like something that does not exist.
 
@@ -97,6 +97,7 @@ In code, `const { user: currentUser } = yield* CurrentUser` and a `targetUserId`
 ## Tests
 
 22. Test through HTTP with a real, disposable database: each error's status and code, and what was stored. For rule 18, send the same request several times at once.
+23. A form that checks input itself, with a library such as Valibot, takes its limits and patterns from the file the server's schema uses, and a test runs both on the same inputs and compares the results, messages included.
 
 ## Example
 
