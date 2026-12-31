@@ -1,6 +1,6 @@
 ---
 name: api-code-standards
-description: Code standards for TypeScript backends built on Effect 4, Drizzle and a thin HTTP host such as Hono. Use when writing, reviewing or refactoring backend code, such as an operation, query, transaction, permission check, input schema, error or route.
+description: Code standards for TypeScript backends built on Effect 4, Drizzle and a thin HTTP host such as Hono. Use when writing, reviewing or refactoring backend code, such as an operation, query, transaction, permission check, input schema, environment variable, error or route, or when naming things in it.
 ---
 
 # API code standards
@@ -20,14 +20,36 @@ core/src/
     queries.ts                queries two operations share
     permissions.ts            checks two operations share
     index.ts                  what others may import
-  platform/                   config, the App service (database, settings), migrate
+  platform/                   env, the App service (database), startup, migrate
   shared/                     code two features need
 api/src/                      routes, validate, error responses
 ```
 
-1. An operation file reads top to bottom as the whole story: permission, rules, queries, result. A query stays in the operation until a second one needs it.
+1. An operation file reads top to bottom as the whole story: permission, rules, queries, result. A query stays in the operation until a second one needs it; then it moves to the feature's `queries.ts`, or to `permissions.ts` if it checks a permission. These files are the only shared query layer: there are no repositories.
 2. Create a file or folder when there is something to put in it.
-3. Import another feature only through its `index.ts`. `platform/` and `shared/` import no feature.
+3. Import another feature only through its `index.ts`. A query that another feature needs stays with the feature that owns the data, which exports it there. `platform/` and `shared/` import no feature.
+
+## Words
+
+Use these words in names, comments and docs. Words for the product itself, such as Organization, belong in the project's `GLOSSARY.md`.
+
+| Word | Meaning | Instead of |
+|---|---|---|
+| operation | one thing a user can do, in one file | use case, service |
+| current user | who is making this request | principal, acting user, caller |
+| target user | the user an operation changes, when that is someone else | a bare `userId` |
+| actor | who made a past change, as stored in history | |
+| log in | check the password and start a session | sign in |
+| authenticate | find whose session a request carries | |
+| session | one login, until it expires or is ended | |
+| token | the secret string that proves a session; the database holds only its hash | |
+| role | what someone is: owner, admin, member | |
+| permission | whether a role allows an operation | |
+| input | data a schema has checked | payload, body |
+
+Ada disables Bob: Ada is the current user and Bob the target user. When Carol reads the history next week, Carol is the current user and Ada the actor.
+
+In code, `const { user: currentUser } = yield* CurrentUser` and a `targetUserId` parameter. `CurrentUser` is always a person. A machine credential gets its own service, so an operation meant for people does not compile when a machine runs it.
 
 ## Names
 
@@ -35,7 +57,7 @@ api/src/                      routes, validate, error responses
 
    | Name | Meaning |
    |---|---|
-   | `createOrganization` | an operation; acts as the signed-in user, so takes no actor ID |
+   | `createOrganization` | an operation; acts as the current user, so takes no ID for them |
    | `require…` | checks a permission, or fails |
    | `get…` | returns the thing, or fails |
    | `find…` | may return undefined |
@@ -48,10 +70,10 @@ api/src/                      routes, validate, error responses
 
 ## Input
 
-7. Describe input with an Effect Schema, with a message on each check. The route runs it (`Schema.toStandardSchemaV1` fits Hono's `sValidator`), and the operation takes the checked type. Hand-written checks and `unknown` parameters belong to neither.
+7. Describe input with an Effect Schema, with a message on each check. The route runs it (`Schema.toStandardSchemaV1` fits Hono's `sValidator`), and the operation takes the checked type. Hand-written checks and `unknown` parameters belong to neither. Clients get the request type from the same schema, `typeof NewOrganization.Encoded`, through `import type` so that no Effect code reaches the browser.
 8. Brand fields that have rules (`Schema.brand("Slug")`), so passing unchecked input does not compile.
 9. Rules that need the database, such as a taken slug or the user's role, stay in the operation.
-10. Check environment variables the same way: one schema, once, at startup. Report names, never values.
+10. Check environment variables the same way: one schema, once, at startup, decoded with `errors: "all"` so that every problem shows together. Report names, never values. Keep the result in an `Env` service: operations read `yield* Env`, routes read it from the request context, and only `env.ts` touches `process.env`. Type secrets as `Redacted`. A command that needs fewer variables, such as `migrate`, checks only those.
 
 ## Errors
 
@@ -70,14 +92,22 @@ api/src/                      routes, validate, error responses
     - Anything else, such as "at least one owner remains" or a seat limit: first lock one row that all competing requests share, with `.for("update")`.
 19. Send mail and call other systems after the commit. Log their failure; the operation has already succeeded.
 20. A paged list orders by a column plus `id`, and caps the page size in its input schema.
+21. List the columns you select from a table that holds a secret, such as a password hash, and share that list (`publicUserColumns`). The secret then stays in the one operation that checks it.
 
 ## Tests
 
-21. Test through HTTP with a real, disposable database: each error's status and code, and what was stored. For rule 18, send the same request several times at once.
+22. Test through HTTP with a real, disposable database: each error's status and code, and what was stored. For rule 18, send the same request several times at once.
 
 ## Example
 
 ```ts
+// core/src/platform/env.ts
+export class Env extends Context.Service<Env, typeof EnvSchema.Type>()("Env", {
+  make: Schema.decodeUnknownEffect(EnvSchema, { errors: "all" })(process.env),
+}) {
+  static readonly layer = Layer.effect(Env, Env.make);
+}
+
 // core/src/organizations/errors.ts
 export class SlugTaken extends Schema.TaggedError<SlugTaken>()("SlugTaken", {
   message: Schema.String,
@@ -99,7 +129,7 @@ export const createOrganization = Effect.fn("createOrganization")(function* ({
   name,
   slug,
 }: NewOrganization) {
-  const { user } = yield* Principal; // the signed-in user, provided once per request
+  const { user: currentUser } = yield* CurrentUser; // provided once per request
   const { db } = yield* App;
 
   return yield* db.transaction((tx) =>
@@ -112,7 +142,7 @@ export const createOrganization = Effect.fn("createOrganization")(function* ({
       if (!organization) return yield* new SlugTaken({ message: "This slug is already in use." });
       yield* tx
         .insert(schema.organizationMemberships)
-        .values({ organizationId: organization.id, userId: user.id, role: "owner" });
+        .values({ organizationId: organization.id, userId: currentUser.id, role: "owner" });
       return organization;
     }),
   );
